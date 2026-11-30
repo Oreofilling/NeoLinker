@@ -48,6 +48,23 @@ ServerTrustAuthResponse serverTrustResponseFor(
   );
 }
 
+/// Whether the request that failed had left [console]'s origin — a device
+/// page redirecting somewhere else. The failing address is then the clue,
+/// and the failure panel shows it next to the error.
+bool leavesConsoleOrigin(Uri console, Uri request) =>
+    request.scheme != console.scheme ||
+    request.host != console.host ||
+    request.port != console.port;
+
+/// The engine's error code as the failure panel prints it: [nativeCode] (a
+/// URLError on macOS, a WebView2 status on Windows) where the host maps
+/// one, else the code's [name].
+String consoleErrorCodeLabel({
+  required int? nativeCode,
+  required String name,
+}) =>
+    nativeCode?.toString() ?? name;
+
 /// App-scoped WebView2 environment, shared by every console surface.
 ///
 /// A per-instance environment breaks on rapid reopen: WebView2 keeps the
@@ -119,9 +136,11 @@ class _DeviceWebConsoleState extends State<DeviceWebConsole> {
 
   /// The current attempt's main document failed to load (network level —
   /// refused/unroutable/timeout, mapped by the plugin from WebView2's
-  /// NavigationCompleted). The surface swaps to the offline panel; retry
+  /// NavigationCompleted and WKWebView's navigation failures): the
+  /// engine's own error, plus the address that failed when the request had
+  /// left the console origin. The surface swaps to the offline panel; retry
   /// remounts the webview for a fresh initial load.
-  bool _loadFailed = false;
+  ({WebResourceError error, Uri? address})? _failure;
 
   /// Some navigation of this attempt already succeeded: later in-page
   /// navigation failures keep the current document (normal browser
@@ -154,7 +173,7 @@ class _DeviceWebConsoleState extends State<DeviceWebConsole> {
 
   void _retryLoad() {
     setState(() {
-      _loadFailed = false;
+      _failure = null;
       _loadedOk = false;
       _attempt++;
     });
@@ -168,8 +187,7 @@ class _DeviceWebConsoleState extends State<DeviceWebConsole> {
       if (_sharedError != null) {
         // WebView2 runtime missing/broken: explain, and offer both a retry
         // and the browser — the embedded surface is not the only way out.
-        return _consoleNoticePanel(
-          theme,
+        return ConsoleNoticePanel(
           text: l.webConsoleEnvFailed,
           retryLabel: l.webConsoleRetry,
           onRetry: _retryEnvironment,
@@ -185,12 +203,22 @@ class _DeviceWebConsoleState extends State<DeviceWebConsole> {
         ),
       );
     }
-    if (_loadFailed) {
+    final failure = _failure;
+    if (failure != null) {
       // A failed load must never be a dead end: the LAN console dialog has
-      // no other browser button once the host probe succeeded.
-      return _consoleNoticePanel(
-        theme,
+      // no other browser button once the host probe succeeded. The
+      // engine's own error rides along — "could not be loaded" alone
+      // cannot tell an offline device from a path the web view cannot take.
+      return ConsoleNoticePanel(
         text: l.webConsoleLoadFailed,
+        detail: l.webConsoleLoadFailedDetail(
+          consoleErrorCodeLabel(
+            nativeCode: failure.error.type.toNativeValue(),
+            name: failure.error.type.toValue(),
+          ),
+          failure.error.description,
+        ),
+        address: failure.address,
         retryLabel: l.webConsoleRetry,
         onRetry: _retryLoad,
         browserLabel: l.webHoldOpenBrowser,
@@ -218,7 +246,16 @@ class _DeviceWebConsoleState extends State<DeviceWebConsole> {
             // Only a failed FIRST load swaps the panel: once a document is
             // up, later navigation errors keep what is on screen.
             if (_loadedOk || request.isForMainFrame == false) return;
-            if (mounted) setState(() => _loadFailed = true);
+            if (!mounted) return;
+            final address = request.url;
+            setState(() {
+              _failure = (
+                error: error,
+                address: leavesConsoleOrigin(widget.url, address)
+                    ? address
+                    : null,
+              );
+            });
           },
         ),
         // Corner reload chip: wakes the console after an idle sleep.
@@ -254,30 +291,56 @@ class _DeviceWebConsoleState extends State<DeviceWebConsole> {
   void _openInBrowser() {
     unawaited(widget.opener(widget.url));
   }
+}
 
-  /// Shared notice panel for the two console-unavailable causes (WebView2
-  /// environment failure / main document load failure): one line of copy,
-  /// a retry action, and the browser as the way out.
-  Widget _consoleNoticePanel(
-    ThemeData theme, {
-    required String text,
-    required String retryLabel,
-    required VoidCallback onRetry,
-    required String browserLabel,
-    required VoidCallback onBrowser,
-  }) {
+/// Notice panel for the two console-unavailable causes (WebView2
+/// environment failure / main document load failure): one line of copy,
+/// muted detail lines under it, a retry action, and the browser as the way
+/// out.
+class ConsoleNoticePanel extends StatelessWidget {
+  const ConsoleNoticePanel({
+    super.key,
+    required this.text,
+    this.detail,
+    this.address,
+    required this.retryLabel,
+    required this.onRetry,
+    required this.browserLabel,
+    required this.onBrowser,
+  });
+
+  /// Headline copy.
+  final String text;
+
+  /// Technical detail under the copy: the web engine's own error code and
+  /// description.
+  final String? detail;
+
+  /// Address the failing request had gone to — passed only when it differs
+  /// from the console's own origin.
+  final Uri? address;
+
+  final String retryLabel;
+  final VoidCallback onRetry;
+  final String browserLabel;
+  final VoidCallback onBrowser;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final mutedStyle = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Text(
-              text,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
+          _line(text, theme.textTheme.bodySmall),
+          for (final detailLine in [detail, address?.toString()])
+            if (detailLine != null && detailLine.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              _line(detailLine, mutedStyle),
+            ],
           const SizedBox(height: 8),
           Wrap(
             alignment: WrapAlignment.center,
@@ -290,4 +353,9 @@ class _DeviceWebConsoleState extends State<DeviceWebConsole> {
       ),
     );
   }
+
+  Widget _line(String value, TextStyle? style) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Text(value, textAlign: TextAlign.center, style: style),
+      );
 }
