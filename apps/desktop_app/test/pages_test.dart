@@ -779,6 +779,72 @@ void main() {
     expect(find.text('PoE 供电'), findsOneWidget);
   });
 
+  testWidgets('ne301 firmware shape: ethernet form takes a static IP', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    final device = FakeCtDevice(capsShape: 'ne301-firmware');
+    final controller = wiredController(source, device);
+    addTearDown(source.close);
+    addTearDown(device.close);
+    addTearDown(controller.dispose);
+
+    await pumpApp(tester, controller);
+    await settle(tester);
+    source.emit(sampleCandidate());
+    await settle(tester);
+    await tester.tap(find.text('连接'));
+    await settle(tester);
+    expect(controller.phase, SessionPhase.choosingSections);
+    expect(find.text('以太网'), findsOneWidget);
+
+    // The firmware declares its Ethernet node configurable: the row opens a
+    // form instead of the read-only note.
+    await tester.tap(find.text('以太网'));
+    await settle(tester);
+    expect(controller.phase, SessionPhase.editingConfig);
+    expect(controller.editingSections, ['ethernet']);
+    expect(find.text('IP 方式'), findsOneWidget);
+    expect(find.text('静态 IP 地址'), findsOneWidget);
+    expect(find.text('网关'), findsOneWidget);
+    expect(find.text('子网掩码'), findsOneWidget);
+    expect(find.text('以太网由设备自动获取地址，无需配置字段'), findsNothing);
+    expect(find.byType(DropdownButtonFormField<String>), findsOneWidget);
+
+    // The form shows the three address fields whatever the mode, and it
+    // starts on DHCP.
+    final addresses = find.byType(TextField);
+    expect(addresses, findsNWidgets(3));
+    expect(find.text('dhcp'), findsOneWidget);
+
+    // Picking static and typing the addresses puts all four fields on the
+    // wire.
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('static').last);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.enterText(addresses.at(0), '192.168.50.20');
+    await tester.enterText(addresses.at(1), '192.168.50.1');
+    await tester.enterText(addresses.at(2), '255.255.255.0');
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('下发配置'));
+    await tester.pump();
+    await tester.tap(find.text('下发配置'));
+    await settle(tester);
+    expect(controller.phase, SessionPhase.completed);
+    expect(device.lastConfigSet, {
+      'ethernet': {
+        'ip_mode': 'static',
+        'ip': '192.168.50.20',
+        'gateway': '192.168.50.1',
+        'netmask': '255.255.255.0',
+      },
+    });
+  });
+
   testWidgets(
     'M3 full flow: pick sections -> prefilled form -> deliver -> result -> back to scan',
     (tester) async {
