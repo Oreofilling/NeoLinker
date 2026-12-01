@@ -65,14 +65,26 @@ BLE channel.
 The macOS target passes CI (analyze, tests and a release build on a macOS
 runner) and shares the Windows feature set: BLE / softAP / LAN discovery,
 provisioning, receipts, the self-check's Wi-Fi state, the embedded device
-console and live camera QR scanning. It has **not** been run on hardware.
-Every macOS-specific path is compile-validated only, so treat it as
-experimental until the checks below pass on a real Mac:
+console and live camera QR scanning. It has been tried on one Mac (Apple
+silicon, macOS 26) with an NE101, using the CI build: after the location
+prompt the hotspot showed up and NeoLinker joined it. The rest is
+compile-validated only, so treat it as experimental until the checks below
+pass on a real Mac:
 
-- The embedded console loading the softAP page over plain http, and the
-  NE503 console over its self-signed certificate.
+- The embedded console loading the softAP page over plain http (it loaded
+  on one run and failed on another; the cause of the failure is not known
+  yet), and the NE503 console over its self-signed certificate.
+- CT-Disc discovery of an NE503 on the LAN (not seen on that Mac yet).
 - `mobile_scanner` camera selection and detection rate.
 - How device web pages handle focus under WKWebView.
+- Denying Location Services, the settings shortcuts, and restoring the
+  previous Wi-Fi after leaving the device hotspot.
+
+Scanning for device hotspots needs Location Services access: macOS only
+shows Wi-Fi network names to apps that have it, and NeoLinker never reads
+your position. The first scan asks for it; while it is not granted the AP
+channel shows as limited, and the AP card's details offer a shortcut to
+the setting.
 
 To get a build, run the CI workflow manually with the build option
 enabled and download the `neolinker-macos-arm64` artifact. It is unsigned:
