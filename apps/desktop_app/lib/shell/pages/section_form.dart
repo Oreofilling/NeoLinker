@@ -74,14 +74,6 @@ class SectionFormCard extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              if ((section.name == 'mqtt' || section.name == 'webhook') &&
-                  fields.contains('enable')) ...[
-                const SizedBox(height: 6),
-                Text(
-                  l.formServiceEnableHint,
-                  style: TextStyle(fontSize: 12, color: c.mutedForeground),
-                ),
-              ],
               if (sectionProblem.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 for (final problem in sectionProblem)
@@ -131,14 +123,6 @@ class SectionFormCard extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         _fieldInput(context, field),
-        if (_fieldHelp(l, field) case final help?)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              help,
-              style: TextStyle(fontSize: 11, color: c.mutedForeground),
-            ),
-          ),
         for (final problem in fieldProblems)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -156,13 +140,6 @@ class SectionFormCard extends StatelessWidget {
         ('mqtt', 'enable') => l.formMqttEnable,
         ('webhook', 'enable') => l.formWebhookEnable,
         _ => l.fieldLabel(field),
-      };
-
-  String? _fieldHelp(AppLocalizations l, String field) =>
-      switch ((section.name, field)) {
-        ('mqtt', 'host') => l.formMqttAddressHelp,
-        ('webhook', 'url') => l.formWebhookAddressHelp,
-        _ => null,
       };
 
   Widget _fieldInput(BuildContext context, String field) {
