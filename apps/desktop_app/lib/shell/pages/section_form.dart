@@ -74,6 +74,14 @@ class SectionFormCard extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
+              if ((section.name == 'mqtt' || section.name == 'webhook') &&
+                  fields.contains('enable')) ...[
+                const SizedBox(height: 6),
+                Text(
+                  l.formServiceEnableHint,
+                  style: TextStyle(fontSize: 12, color: c.mutedForeground),
+                ),
+              ],
               if (sectionProblem.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 for (final problem in sectionProblem)
@@ -118,11 +126,19 @@ class SectionFormCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          l.fieldLabel(field),
+          _fieldLabel(l, field),
           style: TextStyle(fontSize: 11, color: c.mutedForeground),
         ),
         const SizedBox(height: 4),
         _fieldInput(context, field),
+        if (_fieldHelp(l, field) case final help?)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              help,
+              style: TextStyle(fontSize: 11, color: c.mutedForeground),
+            ),
+          ),
         for (final problem in fieldProblems)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -134,6 +150,20 @@ class SectionFormCard extends StatelessWidget {
       ],
     );
   }
+
+  String _fieldLabel(AppLocalizations l, String field) =>
+      switch ((section.name, field)) {
+        ('mqtt', 'enable') => l.formMqttEnable,
+        ('webhook', 'enable') => l.formWebhookEnable,
+        _ => l.fieldLabel(field),
+      };
+
+  String? _fieldHelp(AppLocalizations l, String field) =>
+      switch ((section.name, field)) {
+        ('mqtt', 'host') => l.formMqttAddressHelp,
+        ('webhook', 'url') => l.formWebhookAddressHelp,
+        _ => null,
+      };
 
   Widget _fieldInput(BuildContext context, String field) {
     switch (field) {
@@ -148,6 +178,7 @@ class SectionFormCard extends StatelessWidget {
         return _textField(context, field, mono: false);
       // Monospace identifier-ish fields.
       case 'bssid':
+      case 'host':
       case 'country':
       case 'ip':
       case 'gateway':
@@ -214,7 +245,9 @@ class SectionFormCard extends StatelessWidget {
   }) {
     final controller = textController(field);
     if (controller == null) return const SizedBox.shrink();
+    final l = AppLocalizations.of(context)!;
     return TextField(
+      key: ValueKey('config.${section.name}.$field'),
       controller: controller,
       enabled: enabled,
       keyboardType: numeric ? TextInputType.number : null,
@@ -222,8 +255,13 @@ class SectionFormCard extends StatelessWidget {
         fontSize: 13,
         fontFamily: mono ? 'JetBrains Mono' : null,
       ),
-      decoration: _inputDecoration(context)
-          .copyWith(hintText: numeric ? '1883' : null),
+      decoration: _inputDecoration(context).copyWith(
+        hintText: switch ((section.name, field)) {
+          ('mqtt', 'host') => l.formMqttAddressHint,
+          ('webhook', 'url') => l.formWebhookAddressHint,
+          _ => numeric ? '1883' : null,
+        },
+      ),
       onChanged: (value) => onFieldChanged(field, value),
     );
   }
@@ -233,6 +271,7 @@ class SectionFormCard extends StatelessWidget {
     final controller = textController(field);
     if (controller == null) return const SizedBox.shrink();
     return _SecretField(
+      inputKey: ValueKey('config.${section.name}.$field'),
       controller: controller,
       enabled: enabled,
       decoration: _inputDecoration(context),
@@ -304,6 +343,7 @@ class SectionFormCard extends StatelessWidget {
 /// stay stateless).
 class _SecretField extends StatefulWidget {
   const _SecretField({
+    required this.inputKey,
     required this.controller,
     required this.enabled,
     required this.decoration,
@@ -311,6 +351,7 @@ class _SecretField extends StatefulWidget {
     required this.onChanged,
   });
 
+  final Key inputKey;
   final TextEditingController controller;
   final bool enabled;
   final InputDecoration decoration;
@@ -327,6 +368,7 @@ class _SecretFieldState extends State<_SecretField> {
   @override
   Widget build(BuildContext context) {
     return TextField(
+      key: widget.inputKey,
       controller: widget.controller,
       enabled: widget.enabled,
       obscureText: _obscure,

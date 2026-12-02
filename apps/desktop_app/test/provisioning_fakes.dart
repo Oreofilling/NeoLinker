@@ -138,6 +138,8 @@ final class FakeCtDevice implements CtGattChannel {
     this.mtu = 23,
     this.rejectDeviceInfo = false,
     this.capsShape = 'ne101',
+    this.model = 'NE101',
+    this.capabilitySections,
     this.rejectConfigSet,
     this.supportsConfigGet = true,
     this.power = const ['battery'],
@@ -156,6 +158,13 @@ final class FakeCtDevice implements CtGattChannel {
   /// fieldless cellular, i.e. a preconfigured SIM), or 'ne301-firmware'
   /// (what the NE301 firmware sends today, see kNe301FirmwareCapsSections).
   final String capsShape;
+
+  /// Device identity is independent of its capability shape, as on hardware.
+  final String model;
+
+  /// Optional advertised sections for a particular hardware/firmware profile.
+  /// When omitted, [capsShape] keeps the existing test fixtures unchanged.
+  final List<Map<String, Object?>>? capabilitySections;
 
   /// config.set answers this error code instead of storing (e.g.
   /// FIELD_NOT_SUPPORTED).
@@ -223,9 +232,9 @@ final class FakeCtDevice implements CtGattChannel {
           op: '${ProvOp.deviceInfoGet.wireName}.result',
           ok: true,
           data: <String, Object?>{
-            'device_name': 'NE101-AABBCC',
+            'device_name': '$model-AABBCC',
             'serial_number': 'NL24Q4001234',
-            'model': 'NE101',
+            'model': model,
             'firmware': 'v0.3.2-dev',
             'power': power,
             'protocol_version': 1,
@@ -357,7 +366,7 @@ final class FakeCtDevice implements CtGattChannel {
         op: '${ProvOp.communicationCapabilitiesGet.wireName}.result',
         ok: true,
         data: <String, Object?>{
-          'sections': sections,
+          'sections': capabilitySections ?? sections,
           'current': {'network': null},
         },
       );

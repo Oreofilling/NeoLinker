@@ -585,6 +585,19 @@ class _ConfigPageState extends State<ConfigPage> {
           style: NLType.pageTitleSub.copyWith(color: c.mutedForeground),
         ),
         const SizedBox(height: 12),
+        if (service.isNotEmpty) ...[
+          _groupLabel(c, l.cfgGroupService),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              l.cfgServerGuide,
+              style: NLType.aux.copyWith(color: c.mutedForeground),
+            ),
+          ),
+          for (final section in service)
+            _moduleRow(c, l, section, poePower: false, delivering: delivering),
+          const SizedBox(height: 6),
+        ],
         if (network.isNotEmpty) ...[
           _groupLabel(c, l.cfgGroupNetwork),
           for (final section in network)
@@ -595,12 +608,6 @@ class _ConfigPageState extends State<ConfigPage> {
               poePower: poePower,
               delivering: delivering,
             ),
-        ],
-        if (service.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          _groupLabel(c, l.cfgGroupService),
-          for (final section in service)
-            _moduleRow(c, l, section, poePower: false, delivering: delivering),
         ],
       ],
     );
@@ -632,6 +639,11 @@ class _ConfigPageState extends State<ConfigPage> {
   }) {
     final tappable = section.configurable && !delivering;
     final filled = _sectionFilledCount(section.name);
+    final description = switch (section.name) {
+      'mqtt' => l.cfgMqttSummary,
+      'webhook' => l.cfgWebhookSummary,
+      _ => null,
+    };
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: NLCard(
@@ -708,12 +720,14 @@ class _ConfigPageState extends State<ConfigPage> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        section.fields.isEmpty
-                            ? '${section.name} · —'
-                            : '${section.name} · ${section.fields.join(", ")}',
-                        maxLines: 1,
+                        description ??
+                            (section.fields.isEmpty
+                                ? '${section.name} · —'
+                                : '${section.name} · ${section.fields.join(", ")}'),
+                        maxLines: description == null ? 1 : 2,
                         overflow: TextOverflow.ellipsis,
-                        style: NLType.mono.copyWith(color: c.mutedForeground),
+                        style: (description == null ? NLType.mono : NLType.aux)
+                            .copyWith(color: c.mutedForeground),
                       ),
                     ],
                   ),
