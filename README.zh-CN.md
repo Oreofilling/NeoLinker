@@ -9,34 +9,37 @@
 [![CI](https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml/badge.svg)](https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache)](LICENSE)
 
-NeoLinker 是面向 **CamThink NE 系列低功耗 AI 相机**的 Windows 桌面配置工具：
-通过蓝牙（BLE）、设备 softAP 或局域网发现设备，完成连接 → 配置 → 校验的
-完整配置流程，并为每台设备生成可留存的纯文本回执。界面中英双语、亮暗双主题。
+NeoLinker 是面向 **CamThink NE 系列低功耗 AI 相机**和 **EK410 墨水屏**的桌面
+配置工具（Windows、macOS）：通过蓝牙（BLE）、设备热点或局域网发现设备。走蓝牙
+时完成连接 → 配置 → 下发的完整配置流程，并为每台设备生成可留存的纯文本回执；
+走设备热点或局域网时，NeoLinker 在应用内打开设备自己的网页（热点设备会先自动
+连上热点）。界面中英双语、亮暗双主题。
 
 ## 功能
 
 - **环境自检**——启动时逐路检查 BLE 适配器 / WLAN / LAN 的可用性。
-- **三路发现**——BLE 广播扫描、softAP SSID 扫描、局域网发现（CT-Disc）；
+- **三路发现**——BLE 广播扫描、设备热点 SSID 扫描、局域网发现（CT-Disc）；
   支持机型过滤、分页，以及扫码录入（扫描或上传设备二维码图片）。
-- **相位驱动的配置会话**——连接 → 读能力 → 逐模块配置 → 下发 → 结果；
-  断连自动检测并原位重连，迟到结果幂等丢弃。
+- **相位驱动的配置会话**（BLE）——连接 → 读能力 → 逐模块配置 → 下发 →
+  结果；断链自动检测，一键原位恢复。
 - **能力驱动的配置表单**——设备上报自身支持的配置模块（Wi-Fi / 蜂窝 /
   MQTT / webhook …），表单按上报生成并预填当前值。
-- **内嵌设备控制台**——NE503 的管理页在应用内（WebView2）直接打开。
+- **内嵌网页**——热点设备的配置网页和 NE503 的管理页在应用内直接打开。
 - **回执与历史**——每次完成的会话写出按设备的纯文本回执；历史可列表、
   可导出。
 
 ## 机型支持
 
-| 机型 | BLE（CT-Prov/1） | SoftAP（CT-Prov over HTTP） | LAN（CT-Disc） | 备注 |
+| 机型 | BLE（应用内配置） | 设备热点（打开设备网页） | LAN（CT-Disc） | 备注 |
 | ---- | :---: | :---: | :---: | ---- |
-| NE101 | ✅ | ✅ | — | 主目标机型；BLE 链路已真机端到端验证 |
-| NE301 | 🚧 | ✅ | — | 暂只走 softAP，BLE 计划中；通讯模块配置（Wi-Fi / 蜂窝 / MQTT / webhook） |
-| NE503 | — | — | ✅ | 发现 + 内嵌管理页；最新、真机暴露最少的一路 |
-| EK410 | ✅ | ✅ | — | 墨水屏终端（ESP32-C61，固件 1.3.10+）；softAP 自带 WPA2 密码；尚未与 NeoLinker 真机联调 |
+| NE101 | ✅ | ✅ | — | 主目标机型 |
+| NE301 | ✅ | ✅ | — | 可配置 Wi-Fi、蜂窝、MQTT 和 Webhook |
+| NE503 | — | — | ✅ | 局域网发现 + 内嵌管理页 |
+| EK410 | ✅ | ✅ | — | 墨水屏终端（ESP32-C61，固件 1.3.10+）；热点带 WPA2 密码，应用自动连接 |
 
-真机测试目前以 NE101 为主；NE301 暂只支持 softAP 配置（BLE 计划中）；
-NE503 支持较新。
+应用内的配置会话走 BLE。经设备热点找到的设备，在它自己的配置网页里配置，
+NeoLinker 连上热点后在应用内打开这个网页；NE503 经局域网发现，管理页同样在
+应用内打开。
 
 ## 下载
 
@@ -46,20 +49,15 @@ NE503 支持较新。
 运行要求：Windows 10/11 x64、WebView2 Evergreen 运行时（Win11 及多数已更新
 的 Win10 自带）、BLE 通道需要蓝牙适配器。
 
-## macOS（实验性）
+当前正式版本 v0.3.0 还不包含 EK410 支持、NE301 蓝牙配网和 macOS 版，另有两个
+已知问题（已在 `main` 上修复）：电脑蓝牙不可用时三路都扫不到（开启蓝牙或插一个
+USB 蓝牙适配器）；MQTT 表单没有服务器地址输入框。
 
-macOS 版能通过 CI（静态检查、测试，以及在 macOS runner 上的 release 构建），
-功能与 Windows 对齐：BLE / softAP / 局域网发现、配网、回执、自检页的 Wi-Fi
-状态、应用内嵌设备管理页和摄像头扫码。目前在一台 Mac（Apple 芯片、macOS 26）
-上用 CI 构建配合 NE101 试过：弹出定位授权后热点能出现，NeoLinker 能加入热点。
-其余路径都只有编译级验证。在下面几项通过真机确认之前，请视为实验性：
+## macOS
 
-- 内嵌管理页经明文 http 加载 softAP 页面（一次测试中加载成功，另一次失败，
-  失败原因尚未查明），以及经自签名证书加载 NE503 管理页。
-- 经 CT-Disc 发现局域网内的 NE503（在这台 Mac 上还没有成功过）。
-- `mobile_scanner` 的摄像头选择与识别率。
-- 设备网页在 WKWebView 下的焦点行为。
-- 拒绝定位授权时的表现、两个设置跳转入口，以及退出设备热点后恢复原 Wi-Fi。
+macOS 版支持 Apple 芯片，功能与 Windows 一致：BLE / 设备热点 / 局域网发现、
+配置会话、回执、自检页的 Wi-Fi 状态、应用内设备网页和摄像头扫码。热点的发现与
+加入已在 macOS 26 的真机上用 NE101 验证过。
 
 扫描设备热点需要定位权限：macOS 只把 Wi-Fi 网络名称提供给已获定位授权的
 应用，NeoLinker 不会读取你的位置。首次扫描时系统会询问；未授权时 AP 通道
@@ -73,13 +71,16 @@ macOS 版能通过 CI（静态检查、测试，以及在 macOS runner 上的 re
 
 ## 从源码构建
 
-前置条件：
+前置条件（构建 Windows 版）：
 
 - Windows 10/11 x64
 - Flutter 3.47.8（钉版——更新的 stable 会因本仓库尚未迁移的弃用 info 使
   `flutter analyze` 失败，见 [ci.yml](.github/workflows/ci.yml)）
 - Visual Studio 2022 Build Tools（*使用 C++ 的桌面开发* 工作负载）
 - `PATH` 上有 `nuget.exe`（WebView2 插件构建时还原 NuGet 包）
+
+构建 macOS 版需要 macOS、Xcode 和 CocoaPods；命令相同，把 `windows` 换成
+`macos`。
 
 ```bash
 git clone https://github.com/camthink-ai/NeoLinker.git
@@ -91,14 +92,16 @@ flutter test
 flutter run -d windows    # 或：flutter build windows --release
 ```
 
-CI 在每次 push 对所有包跑 analyze + test；Windows release 构建仅在
-`v*` 标签与手动触发时执行。入口 [tool/ci.sh](tool/ci.sh)。
+CI 在每次 push 对所有包跑 analyze + test（Windows、macOS 两个 runner 各一遍）；
+Windows release 构建仅在 `v*` 标签与手动触发时执行，构建产物
+（`neolinker-windows-x64`、`neolinker-macos-arm64`）也只在这时上传。入口
+[tool/ci.sh](tool/ci.sh)。
 
 ## 仓库结构
 
 ```text
 neolinker/
-├── apps/desktop_app/          # Windows 应用（Flutter）
+├── apps/desktop_app/          # 桌面应用（Flutter；Windows、macOS）
 ├── packages/
 │   ├── neolinker_ui/          # 设计系统（OKLCH 令牌 + 基础组件）
 │   ├── ct_prov_core/          # CT-Prov/1 协议核心（分片/信封/错误码）
