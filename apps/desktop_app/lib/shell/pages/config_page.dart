@@ -565,26 +565,14 @@ class _ConfigPageState extends State<ConfigPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Text(l.cfgSectionsTitle, style: NLType.pageTitle),
-            const SizedBox(width: 10),
-            NLBadge(
-              label: l.capsFieldsCount(
-                caps.sections
-                    .map((section) => section.fields.length)
-                    .fold(0, (sum, count) => sum + count),
-              ),
-              variant: NLBadgeVariant.muted,
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          l.cfgSectionsSub,
-          style: NLType.pageTitleSub.copyWith(color: c.mutedForeground),
-        ),
+        Text(l.cfgSectionsTitle, style: NLType.pageTitle),
         const SizedBox(height: 12),
+        if (service.isNotEmpty) ...[
+          _groupLabel(c, l.cfgGroupService),
+          for (final section in service)
+            _moduleRow(c, l, section, poePower: false, delivering: delivering),
+          const SizedBox(height: 6),
+        ],
         if (network.isNotEmpty) ...[
           _groupLabel(c, l.cfgGroupNetwork),
           for (final section in network)
@@ -595,12 +583,6 @@ class _ConfigPageState extends State<ConfigPage> {
               poePower: poePower,
               delivering: delivering,
             ),
-        ],
-        if (service.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          _groupLabel(c, l.cfgGroupService),
-          for (final section in service)
-            _moduleRow(c, l, section, poePower: false, delivering: delivering),
         ],
       ],
     );
@@ -665,56 +647,42 @@ class _ConfigPageState extends State<ConfigPage> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              l.sectionLabel(section.name),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+                      Flexible(
+                        child: Text(
+                          l.sectionLabel(section.name),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
                           ),
-                          if (!section.configurable) ...[
-                            const SizedBox(width: 6),
-                            NLBadge(
-                              label: l.capsSectionReadonly,
-                              variant: NLBadgeVariant.muted,
-                            ),
-                          ],
-                          if (section.scannable) ...[
-                            const SizedBox(width: 6),
-                            NLBadge(
-                              label: l.capsSectionScannable,
-                              variant: NLBadgeVariant.info,
-                            ),
-                          ],
-                          // PoE is a power attribute of device.info (§13.3):
-                          // shown on the ethernet row when power contains poe.
-                          if (poePower && section.name == 'ethernet') ...[
-                            const SizedBox(width: 6),
-                            NLBadge(
-                              label: l.capsPoePower,
-                              variant: NLBadgeVariant.info,
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        section.fields.isEmpty
-                            ? '${section.name} · —'
-                            : '${section.name} · ${section.fields.join(", ")}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: NLType.mono.copyWith(color: c.mutedForeground),
-                      ),
+                      if (!section.configurable) ...[
+                        const SizedBox(width: 6),
+                        NLBadge(
+                          label: l.capsSectionReadonly,
+                          variant: NLBadgeVariant.muted,
+                        ),
+                      ],
+                      if (section.scannable) ...[
+                        const SizedBox(width: 6),
+                        NLBadge(
+                          label: l.capsSectionScannable,
+                          variant: NLBadgeVariant.info,
+                        ),
+                      ],
+                      // PoE is a power attribute of device.info (§13.3):
+                      // shown on the ethernet row when power contains poe.
+                      if (poePower && section.name == 'ethernet') ...[
+                        const SizedBox(width: 6),
+                        NLBadge(
+                          label: l.capsPoePower,
+                          variant: NLBadgeVariant.info,
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -784,7 +752,7 @@ class _ConfigPageState extends State<ConfigPage> {
 
   void _backToModules() => setState(() => _activeSection = null);
 
-  /// One module on screen: back link + hint on top, the module's form below.
+  /// One module on screen: back button on top, the module's form below.
   /// The form's fields/problems/text controllers come from the controller's
   /// drafts — switching modules never drops what was typed.
   Widget _modulePane(NLColors c, AppLocalizations l, bool delivering) {
@@ -794,28 +762,12 @@ class _ConfigPageState extends State<ConfigPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Navigation strip: the back button is a bordered control with a
-        // leading arrow — the one obvious way out. The kept-entries hint
-        // floats right on the same line so the strip stays one quiet line.
-        Row(
-          children: [
-            NLButton(
-              label: l.cfgBackToModules,
-              icon: Icons.arrow_back,
-              variant: NLButtonVariant.secondary,
-              size: NLButtonSize.sm,
-              onPressed: delivering ? null : _backToModules,
-            ),
-            const Spacer(),
-            Flexible(
-              child: Text(
-                l.cfgDraftsKept,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-                style: NLType.aux.copyWith(color: c.mutedForeground),
-              ),
-            ),
-          ],
+        NLButton(
+          label: l.cfgBackToModules,
+          icon: Icons.arrow_back,
+          variant: NLButtonVariant.secondary,
+          size: NLButtonSize.sm,
+          onPressed: delivering ? null : _backToModules,
         ),
         const SizedBox(height: 8),
         SectionFormCard(
@@ -886,27 +838,13 @@ class _ConfigPageState extends State<ConfigPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            NLButton(
-              label: scanning ? l.formScanning : l.formScanNetworks,
-              size: NLButtonSize.sm,
-              variant: NLButtonVariant.secondary,
-              onPressed: enabled && !scanning
-                  ? () => controller.scanNetworks(name)
-                  : null,
-            ),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(
-                l.formHiddenHint,
-                style: NLType.aux.copyWith(
-                  fontSize: 11,
-                  color: c.mutedForeground,
-                ),
-              ),
-            ),
-          ],
+        NLButton(
+          label: scanning ? l.formScanning : l.formScanNetworks,
+          size: NLButtonSize.sm,
+          variant: NLButtonVariant.secondary,
+          onPressed: enabled && !scanning
+              ? () => controller.scanNetworks(name)
+              : null,
         ),
         if (active && controller.scanItems.isNotEmpty) ...[
           const SizedBox(height: 10),
@@ -1053,14 +991,6 @@ class _ConfigPageState extends State<ConfigPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 2),
-            Text(
-              l.cfgPreviewSub,
-              style: NLType.aux.copyWith(
-                fontSize: 11,
-                color: c.mutedForeground,
-              ),
-            ),
             const SizedBox(height: 10),
             // Payload in a bordered box: raw mono text floating on the card
             // reads unfinished; a frame gives the preview a clear boundary.
@@ -1101,13 +1031,6 @@ class _ConfigPageState extends State<ConfigPage> {
               : l.cfgDeliverCount(controller.editingSections.length),
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         ),
-        if (controller.editingSections.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(
-            l.cfgDeliverAtomic,
-            style: NLType.aux.copyWith(fontSize: 11, color: c.mutedForeground),
-          ),
-        ],
         const SizedBox(height: 12),
         SizedBox(
           width: double.infinity,

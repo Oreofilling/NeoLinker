@@ -901,6 +901,315 @@ void main() {
       expect(device.lastConfigSet!.keys.toSet(), {'comm', 'webhook'});
     });
 
+    // ---- NE301 firmware shape (kNe301FirmwareCapsSections) ----
+
+    const staticIp = EthernetSection(
+      ipMode: 'static',
+      ip: '192.168.50.20',
+      gateway: '192.168.50.1',
+      netmask: '255.255.255.0',
+    );
+    const staticIpWire = <String, Object?>{
+      'ip_mode': 'static',
+      'ip': '192.168.50.20',
+      'gateway': '192.168.50.1',
+      'netmask': '255.255.255.0',
+    };
+
+    test('ne301 firmware shape: what the client parses from it', () async {
+      final source = FakeSource();
+      final device = FakeCtDevice(capsShape: 'ne301-firmware');
+      final controller = await connectedToCaps(source, device);
+      final sections = controller.capabilities!.sections;
+
+      // The firmware declares four networks and takes comm.type from them,
+      // by their protocol names and nothing else.
+      expect(controller.declaredNetworks, {
+        'wifi',
+        'cellular',
+        'halow',
+        'ethernet',
+      });
+      // Each comm option the client can offer is one of them, and none of
+      // them lacks an option.
+      expect({
+        for (final mode in CommunicationMode.values) mode.wireName,
+      }, controller.declaredNetworks);
+      // The firmware sweeps Wi-Fi only and refuses a scan of any other
+      // section.
+      expect(
+        {
+          for (final section in sections)
+            if (section.scannable) section.name,
+        },
+        {'wifi'},
+      );
+      // Its webhook node has no `header`.
+      expect(
+        sections.firstWhere((section) => section.name == 'webhook').fields,
+        ['enable', 'url', 'secret'],
+      );
+    });
+
+    test('ne301 firmware shape: DHCP sends the mode and no address', () async {
+      final source = FakeSource();
+      final device = FakeCtDevice(capsShape: 'ne301-firmware');
+      final controller = await connectedToCaps(source, device);
+
+      await controller.beginEditing({'ethernet'});
+      await until(() => controller.prefillDone, 'prefill did not finish');
+      // Nothing is stored for the Ethernet node: the default draft is DHCP.
+      final draft = controller.drafts['ethernet'] as EthernetSection;
+      expect(
+        (draft.ipMode, draft.ip, draft.gateway, draft.netmask),
+        ('dhcp', null, null, null),
+      );
+
+      controller.updateDraft(
+        const EthernetSection(
+          ipMode: 'dhcp',
+          ip: '192.168.50.20',
+          gateway: '192.168.50.1',
+          netmask: '255.255.255.0',
+        ),
+      );
+      await controller.submit();
+      expect(controller.phase, SessionPhase.completed);
+      // Addresses only travel with ip_mode=static.
+      expect(device.lastConfigSet, {
+        'ethernet': {'ip_mode': 'dhcp'},
+      });
+    });
+
+    test(
+      'ne301 firmware shape: static IP addresses reach the payload',
+      () async {
+        final source = FakeSource();
+        final device = FakeCtDevice(capsShape: 'ne301-firmware');
+        final controller = await connectedToCaps(source, device);
+
+        await controller.beginEditing({'ethernet'});
+        await until(() => controller.prefillDone, 'prefill did not finish');
+
+        controller.updateDraft(staticIp);
+        await controller.submit();
+        expect(controller.phase, SessionPhase.completed);
+        expect(device.lastConfigSet, {'ethernet': staticIpWire});
+      },
+    );
+
+    test(
+      'ne301 firmware shape: static without an address is blocked',
+      () async {
+        final source = FakeSource();
+        final device = FakeCtDevice(capsShape: 'ne301-firmware');
+        final controller = await connectedToCaps(source, device);
+
+        await controller.beginEditing({'ethernet'});
+        await until(() => controller.prefillDone, 'prefill did not finish');
+
+        // Static mode needs all three addresses.
+        controller.updateDraft(
+          const EthernetSection(ipMode: 'static', ip: '192.168.50.20'),
+        );
+        await controller.submit();
+        expect(controller.phase, SessionPhase.editingConfig);
+        for (final field in ['gateway', 'netmask']) {
+          expect(
+            controller.sectionProblems['ethernet'],
+            contains(
+              predicate<FieldProblem>(
+                (problem) =>
+                    problem.field == field &&
+                    problem.code == FieldProblemCode.required,
+              ),
+            ),
+          );
+        }
+        expect(device.lastConfigSet, isNull);
+
+        // A malformed address is refused as well.
+        controller.updateDraft(
+          const EthernetSection(
+            ipMode: 'static',
+            ip: '192.168.50.300',
+            gateway: '192.168.50.1',
+            netmask: '255.255.255.0',
+          ),
+        );
+        await controller.submit();
+        expect(controller.phase, SessionPhase.editingConfig);
+        expect(
+          controller.sectionProblems['ethernet'],
+          contains(
+            predicate<FieldProblem>(
+              (problem) =>
+                  problem.field == 'ip' &&
+                  problem.code == FieldProblemCode.invalidFormat,
+            ),
+          ),
+        );
+        expect(device.lastConfigSet, isNull);
+
+        // Complete and well-formed: the request goes out.
+        controller.updateDraft(staticIp);
+        await controller.submit();
+        expect(controller.phase, SessionPhase.completed);
+        expect(device.lastConfigSet, {'ethernet': staticIpWire});
+      },
+    );
+
+    test(
+      'ne301 firmware shape: ethernet form prefills the stored settings',
+      () async {
+        final source = FakeSource();
+        // What the firmware's config.get answers after a static address was
+        // delivered.
+        final device = FakeCtDevice(
+          capsShape: 'ne301-firmware',
+          storedConfig: {'ethernet': staticIpWire},
+        );
+        final controller = await connectedToCaps(source, device);
+
+        await controller.beginEditing({'ethernet'});
+        await until(() => controller.prefillDone, 'prefill did not finish');
+        final draft = controller.drafts['ethernet'] as EthernetSection;
+        expect(
+          (draft.ipMode, draft.ip, draft.gateway, draft.netmask),
+          ('static', '192.168.50.20', '192.168.50.1', '255.255.255.0'),
+        );
+
+        // Submitted untouched, the read-back goes back the way it came.
+        await controller.submit();
+        expect(controller.phase, SessionPhase.completed);
+        expect(device.lastConfigSet, {'ethernet': staticIpWire});
+      },
+    );
+
+    test('ne301 firmware shape: a DHCP read-back sends no address', () async {
+      final source = FakeSource();
+      // The firmware lists no address fields while it is on DHCP.
+      final device = FakeCtDevice(
+        capsShape: 'ne301-firmware',
+        storedConfig: {
+          'ethernet': {'ip_mode': 'dhcp'},
+        },
+      );
+      final controller = await connectedToCaps(source, device);
+
+      await controller.beginEditing({'ethernet'});
+      await until(() => controller.prefillDone, 'prefill did not finish');
+      final draft = controller.drafts['ethernet'] as EthernetSection;
+      expect(
+        (draft.ipMode, draft.ip, draft.gateway, draft.netmask),
+        ('dhcp', null, null, null),
+      );
+
+      await controller.submit();
+      expect(controller.phase, SessionPhase.completed);
+      expect(device.lastConfigSet, {
+        'ethernet': {'ip_mode': 'dhcp'},
+      });
+    });
+
+    test(
+      'ne301 firmware shape: a bad address in the read-back is blocked',
+      () async {
+        final source = FakeSource();
+        // A read-back is device output: what it carries into the form is
+        // checked again when the form is submitted.
+        final device = FakeCtDevice(
+          capsShape: 'ne301-firmware',
+          storedConfig: {
+            'ethernet': {
+              'ip_mode': 'static',
+              'ip': '192.168.50.300',
+              'gateway': '192.168.50.1',
+              'netmask': '255.255.255.0',
+            },
+          },
+        );
+        final controller = await connectedToCaps(source, device);
+
+        await controller.beginEditing({'ethernet'});
+        await until(() => controller.prefillDone, 'prefill did not finish');
+
+        await controller.submit();
+        expect(controller.phase, SessionPhase.editingConfig);
+        expect(
+          controller.sectionProblems['ethernet'],
+          contains(
+            predicate<FieldProblem>(
+              (problem) =>
+                  problem.field == 'ip' &&
+                  problem.code == FieldProblemCode.invalidFormat,
+            ),
+          ),
+        );
+        expect(device.lastConfigSet, isNull);
+      },
+    );
+
+    test('ne301 firmware shape: one request carries the sections', () async {
+      final source = FakeSource();
+      final device = FakeCtDevice(capsShape: 'ne301-firmware');
+      final controller = await connectedToCaps(source, device);
+
+      await controller.beginEditing({'wifi', 'ethernet', 'comm', 'webhook'});
+      await until(() => controller.prefillDone, 'prefill did not finish');
+
+      controller.updateDraft(
+        const WifiSection(ssid: 'Cafe-Guest', password: ''),
+      );
+      controller.updateDraft(staticIp);
+      controller.updateDraft(
+        const CommSection(type: CommunicationMode.ethernet),
+      );
+      controller.updateDraft(
+        const WebhookSection(
+          enable: true,
+          url: 'https://ops.example.com/hooks/camera',
+          header: 'X-Trace: 1',
+        ),
+      );
+      await controller.submit();
+      // The firmware's webhook node has no `header`: the client keeps a
+      // field it did not declare from going out.
+      expect(controller.phase, SessionPhase.editingConfig);
+      expect(
+        controller.sectionProblems['webhook'],
+        contains(
+          predicate<FieldProblem>(
+            (problem) =>
+                problem.field == 'header' &&
+                problem.code == FieldProblemCode.notDeclared,
+          ),
+        ),
+      );
+      expect(device.lastConfigSet, isNull);
+
+      controller.updateDraft(
+        const WebhookSection(
+          enable: true,
+          url: 'https://ops.example.com/hooks/camera',
+        ),
+      );
+      await controller.submit();
+
+      expect(controller.phase, SessionPhase.completed);
+      // Declared fields only, the way the firmware stores them: an open
+      // network sends no password.
+      expect(device.lastConfigSet, {
+        'wifi': {'ssid': 'Cafe-Guest'},
+        'ethernet': staticIpWire,
+        'comm': {'type': 'ethernet'},
+        'webhook': {
+          'enable': true,
+          'url': 'https://ops.example.com/hooks/camera',
+        },
+      });
+    });
+
     // ---- §13.3 / §13.4 acceptance cases ----
 
     test('§13.3 Wi-Fi: open network omits the password field', () async {

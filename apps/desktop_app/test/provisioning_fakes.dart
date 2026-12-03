@@ -71,14 +71,79 @@ final class ProbingFakeSource extends FakeSource
 /// device.info.get / communication.capabilities.get / config.set /
 /// communication.scan / config.get; other ops answer UNSUPPORTED_OPERATION
 /// (aligned with components/ct_prov_ble).
+/// Capability sections the NE301 firmware sends today (every network
+/// interface enabled). Unlike the documented 'ne301' shape: the Ethernet
+/// node is configurable and declares static IP fields, HaLow is present
+/// and not scannable, and the webhook node has no `header`. Only wifi
+/// carries `scannable`, as on the device.
+const List<Map<String, Object?>> kNe301FirmwareCapsSections =
+    <Map<String, Object?>>[
+      {
+        'name': 'wifi',
+        'kind': 'network',
+        'configurable': true,
+        'scannable': true,
+        'fields': ['ssid', 'password', 'bssid'],
+      },
+      {
+        'name': 'cellular',
+        'kind': 'network',
+        'configurable': true,
+        'fields': ['apn', 'username', 'password', 'pin', 'auth', 'roaming'],
+      },
+      {
+        'name': 'halow',
+        'kind': 'network',
+        'configurable': true,
+        'fields': ['ssid', 'password', 'country'],
+      },
+      {
+        'name': 'ethernet',
+        'kind': 'network',
+        'configurable': true,
+        'fields': ['ip_mode', 'ip', 'gateway', 'netmask'],
+      },
+      {
+        'name': 'comm',
+        'kind': 'selector',
+        'configurable': true,
+        'fields': ['type'],
+      },
+      {
+        'name': 'mqtt',
+        'kind': 'service',
+        'configurable': true,
+        'fields': [
+          'enable',
+          'host',
+          'port',
+          'client_id',
+          'username',
+          'password',
+          'tls',
+          'topic',
+          'qos',
+        ],
+      },
+      {
+        'name': 'webhook',
+        'kind': 'service',
+        'configurable': true,
+        'fields': ['enable', 'url', 'secret'],
+      },
+    ];
+
 final class FakeCtDevice implements CtGattChannel {
   FakeCtDevice({
     this.mtu = 23,
     this.rejectDeviceInfo = false,
     this.capsShape = 'ne101',
+    this.model = 'NE101',
+    this.capabilitySections,
     this.rejectConfigSet,
     this.supportsConfigGet = true,
     this.power = const ['battery'],
+    this.storedConfig = const {},
   });
 
   @override
@@ -89,9 +154,17 @@ final class FakeCtDevice implements CtGattChannel {
 
   /// Capability shape: 'ne101' (wifi/cellular/mqtt), 'ne301' (comm + wifi
   /// incl. bssid + cellular incl. roaming + readonly ethernet + mqtt +
-  /// webhook incl. secret), or 'halow' (comm + scannable halow with country +
-  /// fieldless cellular, i.e. a preconfigured SIM).
+  /// webhook incl. secret), 'halow' (comm + scannable halow with country +
+  /// fieldless cellular, i.e. a preconfigured SIM), or 'ne301-firmware'
+  /// (what the NE301 firmware sends today, see kNe301FirmwareCapsSections).
   final String capsShape;
+
+  /// Device identity is independent of its capability shape, as on hardware.
+  final String model;
+
+  /// Optional advertised sections for a particular hardware/firmware profile.
+  /// When omitted, [capsShape] keeps the existing test fixtures unchanged.
+  final List<Map<String, Object?>>? capabilitySections;
 
   /// config.set answers this error code instead of storing (e.g.
   /// FIELD_NOT_SUPPORTED).
@@ -99,6 +172,11 @@ final class FakeCtDevice implements CtGattChannel {
 
   /// false -> config.get answers UNSUPPORTED_OPERATION.
   final bool supportsConfigGet;
+
+  /// Sections config.get answers on top of its default read-back, for the
+  /// sections that read-back leaves out (the NE301 firmware, for one, stores
+  /// its Ethernet settings). A section of the same name replaces the default.
+  final Map<String, Map<String, Object?>> storedConfig;
 
   /// device.info power sources; containing 'poe' drives the ethernet badge.
   final List<String> power;
@@ -154,9 +232,9 @@ final class FakeCtDevice implements CtGattChannel {
           op: '${ProvOp.deviceInfoGet.wireName}.result',
           ok: true,
           data: <String, Object?>{
-            'device_name': 'NE101-AABBCC',
+            'device_name': '$model-AABBCC',
             'serial_number': 'NL24Q4001234',
-            'model': 'NE101',
+            'model': model,
             'firmware': 'v0.3.2-dev',
             'power': power,
             'protocol_version': 1,
@@ -168,10 +246,13 @@ final class FakeCtDevice implements CtGattChannel {
       // §8 shapes: ne101 has no comm section, wifi without bssid, cellular
       // without roaming; ne301 carries both plus a readonly ethernet node;
       // halow carries a scannable halow node (country field) and a fieldless
-      // cellular node (preconfigured SIM).
+      // cellular node (preconfigured SIM); 'ne301-firmware' is what the NE301
+      // firmware sends today (kNe301FirmwareCapsSections).
       final ne301 = capsShape == 'ne301';
       final halow = capsShape == 'halow';
-      final sections = ne301
+      final sections = capsShape == 'ne301-firmware'
+          ? kNe301FirmwareCapsSections
+          : ne301
           ? <Map<String, Object?>>[
               {
                 'name': 'comm',
@@ -285,7 +366,7 @@ final class FakeCtDevice implements CtGattChannel {
         op: '${ProvOp.communicationCapabilitiesGet.wireName}.result',
         ok: true,
         data: <String, Object?>{
-          'sections': sections,
+          'sections': capabilitySections ?? sections,
           'current': {'network': null},
         },
       );
@@ -372,6 +453,7 @@ final class FakeCtDevice implements CtGattChannel {
           data: <String, Object?>{
             'wifi': {'ssid': 'Office-2.4G', 'password': '********'},
             'mqtt': {'enable': true, 'host': 'mqtt.example.com', 'port': 8883},
+            ...storedConfig,
           },
         );
       }
