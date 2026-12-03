@@ -6,6 +6,7 @@ library;
 import 'dart:io' show Platform;
 
 import 'package:desktop_app/services/device_web_console.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -49,6 +50,170 @@ void main() {
       final builder = defaultWebConsoleBuilder();
       final embedded = Platform.isWindows || Platform.isMacOS;
       expect(builder, embedded ? isNotNull : isNull);
+    });
+  });
+
+  group('leavesConsoleOrigin', () {
+    final console = Uri.parse('http://192.168.1.1/');
+
+    test('returns false for requests to the console origin', () {
+      const sameOrigin = [
+        'http://192.168.1.1/',
+        'http://192.168.1.1:80/',
+        'http://192.168.1.1/api/v1/system/getDevInfo',
+      ];
+
+      for (final url in sameOrigin) {
+        final leaves = leavesConsoleOrigin(console, Uri.parse(url));
+
+        expect(leaves, isFalse, reason: url);
+      }
+    });
+
+    test('returns true once the scheme, host or port differs', () {
+      const otherOrigin = [
+        // Scheme alone differs: same host, same port.
+        'https://192.168.1.1:80/',
+        'http://192.168.1.1:81/',
+        'http://192.168.1.2/',
+        'http://ne101.local/',
+      ];
+
+      for (final url in otherOrigin) {
+        final leaves = leavesConsoleOrigin(console, Uri.parse(url));
+
+        expect(leaves, isTrue, reason: url);
+      }
+    });
+  });
+
+  group('consoleErrorCodeLabel', () {
+    test('prints the native code where the host maps one', () {
+      // Act
+      final label = consoleErrorCodeLabel(
+        nativeCode: -1004,
+        name: 'CANNOT_CONNECT_TO_HOST',
+      );
+
+      // Assert
+      expect(label, '-1004');
+    });
+
+    test('falls back to the code name where the host maps none', () {
+      // Act
+      final label = consoleErrorCodeLabel(
+        nativeCode: null,
+        name: 'POLICY_FAILED',
+      );
+
+      // Assert
+      expect(label, 'POLICY_FAILED');
+    });
+  });
+
+  group('ConsoleNoticePanel', () {
+    Widget host(Widget panel) => MaterialApp(home: Scaffold(body: panel));
+
+    ConsoleNoticePanel panel({
+      String? detail,
+      Uri? address,
+      VoidCallback? onRetry,
+      VoidCallback? onBrowser,
+    }) =>
+        ConsoleNoticePanel(
+          text: 'load failed',
+          detail: detail,
+          address: address,
+          retryLabel: 'retry',
+          onRetry: onRetry ?? () {},
+          browserLabel: 'open in browser',
+          onBrowser: onBrowser ?? () {},
+        );
+
+    testWidgets('runs both actions from their buttons', (tester) async {
+      // Arrange
+      var retries = 0;
+      var opened = 0;
+      await tester.pumpWidget(
+        host(panel(onRetry: () => retries++, onBrowser: () => opened++)),
+      );
+
+      // Act
+      await tester.tap(find.text('retry'));
+      await tester.tap(find.text('open in browser'));
+
+      // Assert
+      expect(retries, 1);
+      expect(opened, 1);
+    });
+
+    testWidgets('has no detail line without a reason', (tester) async {
+      // Arrange
+      await tester.pumpWidget(host(panel()));
+
+      // Assert
+      expect(find.text('load failed'), findsOneWidget);
+      expect(find.byType(Text), findsNWidgets(3));
+    });
+
+    testWidgets('shows the engine error under the copy', (tester) async {
+      // Arrange
+      const detail = 'Error -1004: Could not connect to the server.';
+      await tester.pumpWidget(host(panel(detail: detail)));
+
+      // Assert
+      expect(find.text(detail), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text(detail)).dy,
+        greaterThan(tester.getTopLeft(find.text('load failed')).dy),
+      );
+      // The reason stays secondary to the copy: muted, like other detail
+      // lines in the app.
+      final context = tester.element(find.text(detail));
+      final detailStyle = tester.widget<Text>(find.text(detail)).style;
+      expect(
+        detailStyle?.color,
+        Theme.of(context).colorScheme.onSurfaceVariant,
+      );
+    });
+
+    testWidgets('shows the engine error above the address that failed', (
+      tester,
+    ) async {
+      // Arrange
+      const detail = 'Error -1004: Could not connect to the server.';
+      await tester.pumpWidget(
+        host(
+          panel(detail: detail, address: Uri.parse('http://ne101.local/')),
+        ),
+      );
+
+      // Assert
+      final copyTop = tester.getTopLeft(find.text('load failed')).dy;
+      final detailTop = tester.getTopLeft(find.text(detail)).dy;
+      final addressTop = tester.getTopLeft(find.text('http://ne101.local/')).dy;
+      expect(copyTop, lessThan(detailTop));
+      expect(detailTop, lessThan(addressTop));
+    });
+
+    testWidgets('skips an empty address', (tester) async {
+      // Arrange
+      await tester.pumpWidget(host(panel(address: Uri.parse(''))));
+
+      // Assert
+      expect(find.byType(Text), findsNWidgets(3));
+    });
+
+    testWidgets('shows the address that failed when it left the console', (
+      tester,
+    ) async {
+      // Arrange
+      await tester.pumpWidget(
+        host(panel(address: Uri.parse('http://ne101.local/'))),
+      );
+
+      // Assert
+      expect(find.text('http://ne101.local/'), findsOneWidget);
     });
   });
 }

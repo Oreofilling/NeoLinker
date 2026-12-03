@@ -119,6 +119,7 @@
   "webConsoleReload": "Reload",
   "webConsoleEnvFailed": "The embedded console could not start — use \"Open in browser\" instead.",
   "webConsoleLoadFailed": "The page could not be loaded — the device may be offline. Retry once it is back.",
+  "webConsoleLoadFailedDetail": "Error {code}: {reason}",
   "webConsoleRetry": "Retry",
   "webConsoleProbeTitle": "Device not responding",
   "webConsoleProbeBody": "Cannot reach {ip} over the network. Make sure the device is online and reachable from this PC, then retry.",
