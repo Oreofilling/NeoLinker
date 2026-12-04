@@ -5,14 +5,15 @@
 </div>
 
 <p align="center">
-  <img src="design/png/neolink-logo-tile-512.png" width="88" alt="NeoLinker">
+  <img src="design/png/neolink-logo-tile-512.png" width="96" alt="NeoLinker">
 </p>
 
 <h1 align="center">NeoLinker</h1>
 
 <p align="center">
-  Desktop configuration for CamThink NE cameras and the EK410 display.<br>
-  Bluetooth writes the settings and keeps a receipt. A hotspot or the LAN opens the device's own page in the app.
+  <strong>Your cameras, on your network.</strong><br>
+  Find a CamThink NE-series low-power AI camera, or an EK410 e-paper display, on the desktop.<br>
+  Bluetooth writes the configuration and keeps a receipt. A hotspot or the LAN opens the device's own page inside the app.
 </p>
 
 <p align="center">
@@ -21,99 +22,157 @@
 </p>
 
 <p align="center">
-  <a href="#install"><strong>Install</strong></a>
+  <a href="https://github.com/camthink-ai/NeoLinker/releases"><strong>Download for Windows</strong></a>
   &nbsp;·&nbsp;
-  <a href="#devices">Devices</a>
+  <a href="#macos">macOS</a>
   &nbsp;·&nbsp;
-  <a href="#protocols">Protocols</a>
+  <a href="#documentation">Protocol docs</a>
 </p>
 
-English and 中文, light and dark. A companion to the firmware: no case to open, no cable, no cloud account.
+<p align="center">
+  <code>3</code> channels: Bluetooth, hotspot, LAN
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <code>5</code> steps, from connect to receipt<br>
+  <code>4</code> devices: NE101, NE301, NE503, EK410
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <code>0</code> cloud accounts. Configuration stays on this machine
+</p>
 
-## Walkthrough
+The UI is bilingual (English / 中文) with light and dark themes. NeoLinker is a companion tool, not firmware: no case opened, no cable. Wake a device, pick it in the list, and fill in only the modules it says it supports.
 
-Real screens. Device names and addresses are samples.
+## From self-check to receipt
+
+Real UI, sample device data. Over Bluetooth: connect, read capabilities, configure, deliver, receipt. A hotspot device or the NE503 opens its own page inside the app instead.
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img width="100%" src="docs/readme/discover-selfcheck-en.webp" alt="Self-check: Bluetooth ready, Wi-Fi limited until Location Services is granted">
-<br><strong>1 · Self-check.</strong> A limited channel says where to fix it.
+<img src="docs/readme/discover-selfcheck-en.webp" alt="Self-check: Bluetooth ready, Wi-Fi limited until Location Services is granted">
+<br><strong>Self-check.</strong> A limited channel says where to fix it.
 </td>
 <td width="50%" valign="top">
-<img width="100%" src="docs/readme/discover-scan-en.webp" alt="Scan list with NE101, NE301, NE503 and EK410">
-<br><strong>2 · One list.</strong> Bluetooth, hotspot and LAN, with signal and status.
+<img src="docs/readme/discover-scan-en.webp" alt="Light scan list with NE101, NE301, NE503 and EK410">
+<br><strong>One list.</strong> Bluetooth, hotspot and LAN, with signal and status.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img width="100%" src="docs/readme/configure-sections-en.webp" alt="Only the modules the device declared, beside the request to send">
-<br><strong>3 · Declared modules only.</strong> One request, secrets masked.
+<img src="docs/readme/configure-sections-en.webp" alt="Only the modules the device declared, beside the request to send">
+<br><strong>Declared modules only.</strong> One request, secrets masked.
 </td>
 <td width="50%" valign="top">
-<img width="100%" src="docs/readme/receipts-result-en.webp" alt="Delivery result with a plain-text receipt">
-<br><strong>4 · Receipt.</strong> Plain text, once the device confirms the save.
+<img src="docs/readme/receipts-result-en.webp" alt="Delivery result with a plain-text receipt to copy or export">
+<br><strong>A plain-text receipt</strong> once the device confirms it saved.
 </td>
 </tr>
 </table>
 
-The list filters by model and pages. Scan or upload the code printed on the device to highlight its row.
+## Features
 
-## Two paths
+- **Environment self-check** — on launch the app checks each transport
+  (BLE adapter, WLAN, LAN) and shows readiness before you start.
+- **Multi-channel discovery** — BLE advertisement scan, device hotspot
+  SSID scan, and LAN discovery ([CT-Disc](#device-support)), with model
+  filtering, pagination, and QR-code entry (scan or upload the code printed
+  with the device).
+- **Phase-driven provisioning** (BLE) — the session moves through connect →
+  read capabilities → configure → deliver → result; a dropped link is
+  detected and one click resumes in place.
+- **Capability-driven config forms** — the device reports the config
+  modules it supports (Wi-Fi, cellular, MQTT, webhook, …); forms are
+  built from that report and prefilled with current values.
+- **Embedded web pages** — the configuration page of a hotspot device and
+  the NE503 management page open inside the app instead of a browser.
+- **Receipts & history** — completed sessions create in-memory receipts
+  for the current run; receipts and history can be copied or exported.
+  History clears when the app exits.
 
-**Bluetooth** stays inside the app: connect, read capabilities, configure, deliver, receipt. The form shows only what that device declared — Wi-Fi, cellular, MQTT, webhook, or fewer — already filled with its current values. If the link drops, the form stays; reconnect and deliver again. The receipt and this run's history can be copied or exported. Quit the app and the history is gone.
+## Device support
 
-**Hotspot and LAN** do not run that session. NeoLinker joins the hotspot, or finds the device on the LAN, and opens the device page in the window. If the page does not load, open it in the system browser.
+| Device | BLE (in-app provisioning) | Device hotspot (opens the device web page) | LAN (CT-Disc) | Notes |
+| ------ | :---: | :---: | :---: | ----- |
+| NE101  | ✅ | ✅ | — | Primary target |
+| NE301  | ✅ | ✅ | — | Wi-Fi, cellular, MQTT and webhook configuration |
+| NE503  | — | — | ✅ | LAN discovery + embedded management page |
+| EK410  | ✅ | ✅ | — | E-ink display endpoint (ESP32-C61, firmware 1.3.10+); its hotspot is WPA2-PSK protected and the app joins it itself |
 
-## Devices
+The in-app provisioning session runs over BLE. A device found over its
+hotspot is configured on the device's own web page, which NeoLinker opens
+inside the app after joining the hotspot; the NE503 is found on the LAN and
+its management page opens the same way.
 
-| Device | Bluetooth | Hotspot | LAN | |
-| ------ | :---: | :---: | :---: | --- |
-| NE101 | ✅ | ✅ | — | Primary camera |
-| NE301 | ✅ | ✅ | — | Wi-Fi, cellular, MQTT, webhook |
-| NE503 | — | — | ✅ | Found on the LAN; management page opens in the app |
-| EK410 | ✅ | ✅ | — | E-paper display, ESP32-C61, firmware 1.3.10+. Hotspot is WPA2; the app joins it |
+## Download
 
-A dash means that device does not use the path. The in-app session is the Bluetooth column.
+Grab the latest `NeoLinker_v*_windows_x64.zip` from
+[Releases](https://github.com/camthink-ai/NeoLinker/releases), unzip, and run
+`NeoLinker.exe`. No installer.
 
-## Install
+Requirements: Windows 10/11 x64, the WebView2 Evergreen runtime (preinstalled
+on Windows 11 and most updated Windows 10), and a Bluetooth adapter for the
+BLE channel.
 
-### Windows
+The source version is `0.3.0`. Features described here reflect the current
+checkout; tagged downloads may contain an earlier feature set. Consult
+the notes attached to the release you download.
 
-Download `NeoLinker_v*_windows_x64.zip` from [Releases](https://github.com/camthink-ai/NeoLinker/releases), unzip, and run `NeoLinker.exe`. No installer.
+## macOS
 
-Windows 10/11 x64. WebView2 Evergreen is already on Windows 11 and on most updated Windows 10. Bluetooth needs an adapter.
+The macOS build supports Apple Silicon and shares the Windows feature set:
+BLE / device-hotspot / LAN discovery, provisioning, receipts, the
+self-check's Wi-Fi state, embedded device web pages and camera QR scanning.
+Discovering and joining a device hotspot has been verified on a real Mac
+(Apple silicon, macOS 26) with an NE101.
 
-> This tree is `0.3.0`. A tagged download can be an earlier feature set. Read the notes on the release you take.
+Scanning for device hotspots needs Location Services access: macOS only
+shows Wi-Fi network names to apps that have it, and NeoLinker never reads
+your position. The first scan asks for it; while it is not granted the AP
+channel shows as limited, and the AP card's details offer a shortcut to
+the setting.
 
-### macOS
+To get a build, run the CI workflow manually with the build option
+enabled and download the `neolinker-macos-arm64` artifact. It is unsigned:
+right-click the app and choose Open.
 
-Apple Silicon, same features as Windows, including camera QR scanning. Joining a device hotspot was verified on a real Mac (Apple silicon, macOS 26) with an NE101.
+If the embedded console cannot load, its failure panel can open the page
+in the system browser. If the camera cannot open, image upload still works.
 
-macOS shows Wi-Fi names only to apps with Location Services on. NeoLinker does not read your position. Until you allow it, the hotspot channel stays limited, and the channel card links to the setting.
+## Build from source
 
-There is no signed download. Run the CI workflow with the build option and take the `neolinker-macos-arm64` artifact, then right-click the app and choose Open. If the camera cannot start, upload a photo of the code instead.
+Prerequisites for the Windows build:
 
-## Build
+- Windows 10/11 x64
+- [Flutter 3.47.8](https://docs.flutter.dev/get-started/install/windows)
+  (pinned — newer stable versions currently fail `flutter analyze` on
+  deprecation infos this tree hasn't migrated to yet; see
+  [ci.yml](.github/workflows/ci.yml))
+- Visual Studio 2022 Build Tools with the *Desktop development with C++*
+  workload
+- `nuget.exe` on `PATH` (the WebView2 plugin restores its NuGet package at
+  build time)
 
-Windows needs [Flutter 3.47.8](https://docs.flutter.dev/get-started/install/windows) (newer stable currently fails `flutter analyze` on deprecations this tree has not migrated; see [ci.yml](.github/workflows/ci.yml)), Visual Studio 2022 Build Tools with the *Desktop development with C++* workload, and `nuget.exe` on `PATH`. macOS needs Xcode and CocoaPods; use `macos` in the last command. Python 3 runs the hygiene checks.
+To build the macOS app you need macOS with Xcode and CocoaPods instead;
+the commands are the same with `macos` in place of `windows`. Install
+Python 3 as well to run repository hygiene checks and cleanup.
 
 ```bash
 git clone https://github.com/camthink-ai/NeoLinker.git
 cd NeoLinker/apps/desktop_app
 flutter pub get
-flutter gen-l10n
+flutter gen-l10n          # regenerate localizations after ARB edits
 flutter analyze
 flutter test
 flutter run -d windows    # or: flutter build windows --release
 ```
 
-Every push runs analyze and test for all packages on a Windows runner and a macOS runner ([tool/ci.sh](tool/ci.sh)). The Windows release build runs on `v*` tags and manual dispatch. macOS builds on every run. Artifacts (`neolinker-windows-x64`, `neolinker-macos-arm64`) upload only for tags and manual builds.
+CI runs analyze + test for every package on every push, on a Windows and a
+macOS runner. The Windows release build runs only on `v*` tags and manual
+dispatch, which is also when the build artifacts (`neolinker-windows-x64`,
+`neolinker-macos-arm64`) are uploaded. Entry point:
+[tool/ci.sh](tool/ci.sh).
 
-<details>
-<summary>Checks, layout, and design notes</summary>
+## Verification and cleanup
 
-From the repository root, with Flutter 3.47.8 and Python 3:
+From the repository root, with Flutter 3.47.8 and Python 3 on PATH:
 
 ```bash
 bash tool/ci.sh check
@@ -122,47 +181,82 @@ python3 tool/repository.py clean --dry-run
 python3 tool/repository.py clean
 ```
 
-`check` resolves dependencies, generates localizations, analyzes, and tests every package, the BLE hardware example, and the desktop app. `build` adds the Windows release build; `build-macos` adds the macOS one. Each needs its own host.
+The check resolves dependencies, generates app localizations, analyzes, and
+runs tests for all packages, the BLE hardware diagnostic example, and the
+desktop app. `build` adds the Windows release build; `build-macos` adds the
+macOS release build. Native builds require their corresponding host.
+Windows CI builds on version tags or manual build requests; macOS CI
+checks and builds on every run. Build artifacts are uploaded only for
+version tags or manual build requests.
 
-On Windows, `tool/verify.ps1` runs app integration tests and can probe a physical CT-Prov device. Reports go to `%TEMP%/neolinker-verification/`. Set `NEOLINK_SIGNING_DIRECTORY` only for the optional signed MSIX step.
+On Windows, `tool/verify.ps1` also runs app integration tests and optionally
+probes a physical CT-Prov device. Reports and transcripts are stored under
+`%TEMP%/neolinker-verification/`. Set `NEOLINK_SIGNING_DIRECTORY` only when
+running its optional signed MSIX packaging step.
 
-Cleanup removes build output, caches, dependency metadata, generated localizations, plugin registration, and temporary reports. Fonts, icons, SVG masters, and brand PNGs stay. After cleanup, run `flutter pub get` and `flutter gen-l10n` before the next analyze or build.
+Cleanup removes build output, caches, dependency metadata, generated
+localizations/plugin registration, and temporary verification files.
+Committed fonts, application icons, SVG masters, and reusable brand PNGs
+are application/design assets and are retained. Rerun `flutter pub get`
+and `flutter gen-l10n` before the next analysis/build after cleanup.
 
-Code, comments, test names, and configuration are English. Chinese UI strings stay in ARB files. `tool/repository.py check` enforces that.
+Code, comments, test names, and configuration use English. Chinese UI
+translations remain in ARB resources, and localized documentation may use
+Chinese. `tool/repository.py check` enforces these source rules in CI.
+
+## Repository layout
 
 ```text
 neolinker/
 ├── apps/desktop_app/          # Desktop app (Flutter; Windows, macOS)
 ├── packages/
-│   ├── neolinker_ui/          # OKLCH tokens and base widgets
-│   ├── ct_prov_core/          # CT-Prov/1 codec
-│   ├── test_vectors/          # CT-Prov/1 golden vectors
-│   ├── discovery_domain/      # Three discovery channels, one model
-│   ├── provisioning_session/  # Session state machine
-│   ├── communication_domain/  # Config schemas and validation
-│   ├── ble_universal/         # universal_ble scan bridge and GATT
-│   ├── ble_adapter/           # CT-Prov over BLE
-│   ├── softap_transport/      # CT-Prov over softAP HTTP
-│   ├── ap_discovery_adapter/  # Hotspot discovery and Windows WLAN join
-│   └── ct_disc_adapter/       # CT-Disc multicast listener
-├── design/                    # Chain-N mark: SVG masters and PNG exports
-└── tool/                      # CI, hygiene, hardware checks, icon generator
+│   ├── neolinker_ui/          # Design system: OKLCH tokens + base widgets
+│   ├── ct_prov_core/          # CT-Prov/1 codec: fragmentation + envelopes + error codes
+│   ├── test_vectors/          # CT-Prov/1 golden vectors (adverts / fragments / envelopes)
+│   ├── discovery_domain/      # Discovery domain model, three channels unified
+│   ├── provisioning_session/  # Provisioning session state machine
+│   ├── communication_domain/  # Config node schemas + validation
+│   ├── ble_universal/         # universal_ble adapter (scan bridge + GATT channel)
+│   ├── ble_adapter/           # CT-Prov BLE adapter (advert parsing + GATT transport)
+│   ├── softap_transport/      # CT-Prov over softAP HTTP (same session semantics as BLE)
+│   ├── ap_discovery_adapter/  # SoftAP discovery + Windows WLAN joins (macOS bridge in app)
+│   └── ct_disc_adapter/       # CT-Disc LAN discovery adapter (multicast announce listener)
+├── design/                    # Brand mark (chain-N): SVG masters + PNG exports
+└── tool/                      # CI, source hygiene/cleanup, hardware verification, icon generator
 ```
 
-UI copy lives in `apps/desktop_app/lib/l10n/app_*.arb` (Chinese is the template). Run `flutter gen-l10n` after an edit. Widgets in `neolinker_ui` take labels from the caller. Colors are hand-written in `packages/neolinker_ui/lib/src/tokens.dart` ([design-rules.md](docs/design-rules.md)) and read as `context.nl.*`. The mark is `design/logo.svg` and `design/logo-tile.svg`, drawn in the app by `NLLogo`, and exported by `tool/gen_app_icon.py`. Change geometry in all three; they share a 0..96 grid.
+## Development notes
 
-</details>
+- **Localizations** — UI copy lives in
+  `apps/desktop_app/lib/l10n/app_*.arb` (zh is the template language, en the
+  second). Run `flutter gen-l10n` after editing; analyze fails on stale
+  generated files. Components in `neolinker_ui` never hardcode copy — labels
+  are passed in, already localized.
+- **Design tokens** — `packages/neolinker_ui/lib/src/tokens.dart` is
+  maintained by hand under [design-rules.md](docs/design-rules.md). Widgets
+  read colors via `context.nl.*`. The retired prototype generator is removed.
+- **Brand mark** — masters live in `design/` (`logo.svg`, `logo-tile.svg`);
+  the in-app mark is the `NLLogo` widget; icons are regenerated with
+  `tool/gen_app_icon.py`. Keep the three in sync when geometry changes.
 
-## Protocols
+## Documentation
 
-- [CT-Prov/1](docs/ct-prov-protocol.md) — provisioning over BLE GATT and softAP HTTP
-- [Configuration schema](docs/ct-config-schema.md) — fields of each `config.set` section
-- [CT-Disc](docs/ct-disc-protocol.md) — discovery. The spec also describes MQTT; this client uses multicast announcements and opens the device page
+The wire protocols this app implements are published in [`docs/`](docs/):
+
+- [CT-Prov/1 — Communication Provisioning Protocol](docs/ct-prov-protocol.md)
+  (BLE GATT + softAP HTTP bindings)
+- [CT-Prov/1 — Configuration Schema](docs/ct-config-schema.md)
+  (fields of every `config.set` section)
+- [CT-Disc — Device Discovery & Management Protocol](docs/ct-disc-protocol.md)
+  (protocol specification covers UDP multicast and MQTT; this client
+  implements multicast announcements and opens device web management)
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). Security reports go through [SECURITY.md](SECURITY.md), not public issues.
+See [CONTRIBUTING.md](CONTRIBUTING.md). This project follows the
+[Contributor Covenant](CODE_OF_CONDUCT.md); security reports go through
+[SECURITY.md](SECURITY.md), not public issues.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). Copyright 2026 CamThink Team.
+Apache-2.0 — see [LICENSE](LICENSE). Copyright 2026 CamThink Team.
