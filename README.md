@@ -4,22 +4,88 @@
 
 </div>
 
-# NeoLinker
+<p align="center">
+  <img src="design/png/neolink-logo-tile-512.png" width="96" alt="NeoLinker">
+</p>
 
-[![CI](https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml/badge.svg)](https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache)](LICENSE)
+<h1 align="center">NeoLinker</h1>
 
-NeoLinker is a desktop tool (Windows and macOS) for discovering and
-configuring **CamThink NE-series low-power AI cameras** and the **EK410
-e-paper display** — over Bluetooth LE, the device's own hotspot, or the
-local network.
+<p align="center">
+  <strong>Your cameras, on your network.</strong><br>
+  Find a CamThink NE-series low-power AI camera, or an EK410 e-paper display, on the desktop.<br>
+  Bluetooth writes the configuration and keeps a receipt. A hotspot or the LAN opens the device's own page inside the app.
+</p>
 
-It is a companion tool, not firmware. Over Bluetooth, put a device into
-configuration mode, pick it up in NeoLinker, and the app walks you through
-connect → configure → deliver, leaving a per-device receipt you can keep or
-export. Over a device hotspot or the LAN, NeoLinker opens the device's own
-web page inside the app (a hotspot is joined first). The UI is bilingual
-(English / 中文) with light and dark themes.
+<p align="center">
+  <a href="https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml"><img src="https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/camthink-ai/NeoLinker/releases"><strong>Download for Windows</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#macos">macOS</a>
+  &nbsp;·&nbsp;
+  <a href="#documentation">Protocol docs</a>
+</p>
+
+<p align="center">
+  <code>3</code> channels: Bluetooth, hotspot, LAN
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <code>5</code> steps, from connect to receipt<br>
+  <code>4</code> devices: NE101, NE301, NE503, EK410
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <code>0</code> cloud accounts. Configuration stays on this machine
+</p>
+
+The UI is bilingual (English / 中文) with light and dark themes. NeoLinker is a companion tool, not firmware: no case opened, no cable. Wake a device, pick it in the list, and fill in only the modules it says it supports.
+
+## From self-check to receipt
+
+The six pictures are renders of the real controls. Copy comes from the app's own strings. Device names, serials and addresses are sample data.
+
+A Bluetooth session always takes the same five steps: **connect → read capabilities → configure → deliver → receipt**. A dropped link keeps what you typed; reconnect and deliver again.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/readme/discover-selfcheck-en.webp" alt="Self-check: Bluetooth ready, Wi-Fi limited until Location Services is granted, then the scan starts">
+<br><strong>Self-check before the first scan</strong><br>
+On launch the app checks the Bluetooth adapter, the Wi-Fi adapter and the LAN. A limited channel says where to fix it. It is not quietly dropped.
+</td>
+<td width="50%" valign="top">
+<img src="docs/readme/discover-scan-en.webp" alt="Scan list: NE101, NE301, NE503 and EK410 in one table with channel, signal and status">
+<br><strong>Three channels, one list</strong><br>
+Bluetooth advertisements, hotspot SSIDs and LAN announcements share the columns: channel, signal, idle or lost, last seen. Scan the code on the device to highlight the one you want.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/readme/configure-sections-en.webp" alt="Configuration modules the device declared, with the request about to be sent">
+<br><strong>The form asks only what the device declared</strong><br>
+Capabilities are read before any field appears. Undeclared fields are never shown and never sent. The panel beside the form is the single request, with secrets masked.
+</td>
+<td width="50%" valign="top">
+<img src="docs/readme/configure-wifi-en.webp" alt="Wi-Fi form prefilled with the current network and a scan taken on the device">
+<br><strong>Networks are scanned on the device</strong><br>
+Open a module and the current values are already there. When the module supports it, the device lists networks with signal and channel. Type a hidden name directly. Modules you never open stay as they are.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/readme/receipts-result-en.webp" alt="Delivery result: the device saved Wi-Fi, cellular and MQTT, with copy and export">
+<br><strong>A plain-text receipt</strong><br>
+The device confirms it saved the configuration. The receipt is a name, serial, model, the modules written and a timestamp — paste it into a ticket as-is. What happens next is up to the device, and the page says so.
+</td>
+<td width="50%" valign="top">
+<img src="docs/readme/receipts-history-en.webp" alt="Session history for this run, ready to export">
+<br><strong>History lasts for this run</strong><br>
+Finished sessions are listed in order and can be exported as a table. Quit the app and the list is gone. Nothing is filed off this machine.
+</td>
+</tr>
+</table>
+
+A hotspot device and the NE503 do not enter those five steps. NeoLinker joins the hotspot, or finds the device on the LAN, then opens the device's own page inside the app.
 
 ## Features
 

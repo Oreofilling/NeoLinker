@@ -4,16 +4,88 @@
 
 </div>
 
-# NeoLinker
+<p align="center">
+  <img src="design/png/neolink-logo-tile-512.png" width="96" alt="NeoLinker">
+</p>
 
-[![CI](https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml/badge.svg)](https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache)](LICENSE)
+<h1 align="center">NeoLinker</h1>
 
-NeoLinker 是面向 **CamThink NE 系列低功耗 AI 相机**和 **EK410 墨水屏**的桌面
-配置工具（Windows、macOS）：通过蓝牙（BLE）、设备热点或局域网发现设备。走蓝牙
-时完成连接 → 配置 → 下发的完整配置流程，并为每台设备生成可留存的纯文本回执；
-走设备热点或局域网时，NeoLinker 在应用内打开设备自己的网页（热点设备会先自动
-连上热点）。界面中英双语、亮暗双主题。
+<p align="center">
+  <strong>你的相机，接入你的网络。</strong><br>
+  在桌面上找到 CamThink NE 系列低功耗 AI 相机和 EK410 墨水屏。<br>
+  经蓝牙写入配置并留下回执；经热点或局域网，在应用内打开设备自己的网页。
+</p>
+
+<p align="center">
+  <a href="https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml"><img src="https://github.com/camthink-ai/NeoLinker/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg?logo=apache" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/camthink-ai/NeoLinker/releases"><strong>下载 Windows 版</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#macos">macOS</a>
+  &nbsp;·&nbsp;
+  <a href="#文档">协议文档</a>
+</p>
+
+<p align="center">
+  <code>3</code> 路发现：蓝牙、热点、局域网
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <code>5</code> 步会话，从连接到回执<br>
+  <code>4</code> 款设备：NE101、NE301、NE503、EK410
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <code>0</code> 个云账号，配置留在本机
+</p>
+
+界面中英双语、亮暗双主题。配套工具，不是固件：不拆机、不接线。唤醒设备，在列表里选中，只填它声明支持的模块。
+
+## 从自检到回执
+
+下面六张图按真实界面渲染，文案来自应用自己的语言包。设备名、序列号和地址是示例数据。
+
+蓝牙会话固定五步：**连接 → 读能力 → 配置 → 下发 → 回执**。断链后已填内容还在，重新连接再下发一次即可。
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/readme/discover-selfcheck-zh.webp" alt="环境自检：蓝牙可用，无线网卡提示去系统定位服务授权，随后自动进入扫描">
+<br><strong>先自检，再扫描</strong><br>
+启动时逐路检查蓝牙适配器、无线网卡和局域网。哪一路受限、去哪里处理，直接写在这一页上，不会悄悄消失。
+</td>
+<td width="50%" valign="top">
+<img src="docs/readme/discover-scan-zh.webp" alt="设备扫描：NE101、NE301、NE503、EK410 出现在同一张列表，带通道、信号和状态">
+<br><strong>三路同扫，应答即入列</strong><br>
+蓝牙广播、热点 SSID 和局域网通告进同一张表：通道、信号、空闲或信号消失、最后出现。没扫到的那一台，可以扫机身二维码定位。
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/readme/configure-sections-zh.webp" alt="配置内容：设备声明的 MQTT、Webhook、Wi-Fi 和蜂窝模块，旁边是即将下发的请求">
+<br><strong>设备说支持什么，表单就只问什么</strong><br>
+先读能力，再出现字段。没声明的不显示、也不提交。旁边是即将发出的那一次请求，密钥保持掩码。
+</td>
+<td width="50%" valign="top">
+<img src="docs/readme/configure-wifi-zh.webp" alt="Wi-Fi 表单：预填当前网络，并列出设备自己扫到的网络和信号">
+<br><strong>网络在设备一侧扫描</strong><br>
+打开模块就能看到当前值。支持扫描的模块由设备自己列出网络、信号和信道；隐藏网络直接输入名称。没打开的模块保持原样。
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/readme/receipts-result-zh.webp" alt="下发结果：设备已保存 Wi-Fi、蜂窝和 MQTT，可复制或导出回执">
+<br><strong>一张纯文本回执</strong><br>
+设备确认已经保存。回执里是名称、序列号、型号、写入的模块和完成时间，复制到工单里也不会走样。生效与否以设备提示为准。
+</td>
+<td width="50%" valign="top">
+<img src="docs/readme/receipts-history-zh.webp" alt="历史会话：本次运行内完成的配置，可整表导出">
+<br><strong>历史只留这一次运行</strong><br>
+完成的会话按时间列出，可整表导出。关闭应用即清空，不在本机之外留一份配置档案。
+</td>
+</tr>
+</table>
+
+热点设备和 NE503 不进这五步：NeoLinker 连上热点或在局域网里找到它之后，在应用内打开设备自己的网页。
 
 ## 功能
 
