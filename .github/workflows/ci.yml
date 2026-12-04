@@ -75,3 +75,90 @@ jobs:
           name: neolinker-macos-arm64
           path: apps/desktop_app/build/macos/Build/Products/Release/*.app
           if-no-files-found: warn
+
+  # A v* tag push publishes both zips on that GitHub Release. A manual
+  # build does too, but only when it is dispatched on a v* tag. Pull
+  # requests and branch dispatches never publish.
+  publish:
+    needs: [windows, macos]
+    if: >-
+      success() && (
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+        (github.event_name == 'workflow_dispatch' && inputs.build && startsWith(github.ref, 'refs/tags/v'))
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      # Download needs actions: read. contents: write stays on this job.
+      actions: read
+      contents: write
+    steps:
+      - name: download platform builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: neolinker-*
+          path: artifacts
+          merge-multiple: false
+      - name: zip release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            v*) ;;
+            *) echo "ref name is not a v* tag: ${tag}" >&2; exit 1 ;;
+          esac
+          win_dir="artifacts/neolinker-windows-x64"
+          mac_dir="artifacts/neolinker-macos-arm64"
+          test -f "${win_dir}/NeoLinker.exe"
+          mapfile -t apps < <(find "${mac_dir}" -mindepth 1 -maxdepth 1 -type d -name '*.app' -printf '%f\n')
+          test "${#apps[@]}" -eq 1
+          app="${apps[0]}"
+          mkdir -p release
+          win_zip="${PWD}/release/NeoLinker_${tag}_windows_x64.zip"
+          mac_zip="${PWD}/release/NeoLinker_${tag}_macos_arm64.zip"
+          (
+            cd "${win_dir}"
+            zip -r -y "${win_zip}" .
+          )
+          (
+            cd "${mac_dir}"
+            zip -r -y "${mac_zip}" "${app}"
+          )
+          zipinfo -1 "${win_zip}" | grep -qx 'NeoLinker.exe'
+          zipinfo -1 "${mac_zip}" | grep -qx "${app}/"
+          zipinfo -1 "${mac_zip}" | grep -qx "${app}/Contents/MacOS/NeoLinker"
+      - name: publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          win="release/NeoLinker_${tag}_windows_x64.zip"
+          mac="release/NeoLinker_${tag}_macos_arm64.zip"
+          win_name="$(basename "${win}")"
+          mac_name="$(basename "${mac}")"
+          win_sha="$(sha256sum "${win}" | awk '{print $1}')"
+          mac_sha="$(sha256sum "${mac}" | awk '{print $1}')"
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            gh release upload "${tag}" "${win}" "${mac}" --clobber
+          else
+            notes="$(mktemp)"
+            cat > "${notes}" <<EOF
+          ## Install
+
+          - \`${win_name}\` — unzip and run \`NeoLinker.exe\`. No installer.
+          - \`${mac_name}\` — unzip and open \`NeoLinker.app\` (Apple Silicon). The app is unsigned: right-click it and choose Open.
+
+          \`\`\`text
+          ${win_name}
+          SHA-256  ${win_sha}
+
+          ${mac_name}
+          SHA-256  ${mac_sha}
+          \`\`\`
+          EOF
+            gh release create "${tag}" "${win}" "${mac}" \
+              --title "NeoLinker ${tag}" \
+              --notes-file "${notes}"
+          fi
