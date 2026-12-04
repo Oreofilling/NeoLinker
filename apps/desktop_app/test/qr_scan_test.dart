@@ -18,6 +18,9 @@ import 'package:desktop_app/shell/widgets/qr_camera_scanner.dart';
 import 'package:desktop_app/shell/widgets/qr_live_scanner.dart';
 
 import 'provisioning_fakes.dart';
+import 'package:desktop_app/l10n/app_localizations_zh.dart';
+
+final _zh = AppLocalizationsZh();
 
 const _kValidUri =
     'ctdev://guide-v1/A1B2C3?m=NE101&c=01&g=ne101_config_button_v1';
@@ -112,13 +115,13 @@ Future<void> _uploadFlow(
   WidgetTester tester,
   ProvisioningController controller,
 ) async {
-  final modeButton = find.text('上传图片');
+  final modeButton = find.text(_zh.qrModeImage);
   await tester.ensureVisible(modeButton);
   await _settle(tester, 2);
   await tester.tap(modeButton);
   await _settle(tester, 2);
 
-  final choose = find.text('选择图片');
+  final choose = find.text(_zh.qrUploadButton);
   await tester.ensureVisible(choose);
   await _settle(tester, 2);
   await tester.tap(choose);
@@ -141,7 +144,7 @@ void main() {
     await _settle(tester); // self-check passes, scanning starts
 
     // Act: step 1 mounts the scanner; the loop hits on the first frame.
-    await tester.tap(find.text('下一步'));
+    await tester.tap(find.text(_zh.qrNext));
     await _settle(tester);
 
     // Assert: auto-advanced to the match step with the suffix focused.
@@ -152,7 +155,7 @@ void main() {
     // The device shows up → match card states it found the row.
     bleSource.emit(sampleCandidate(macSuffix: 'A1B2C3'));
     await _settle(tester);
-    expect(find.text('已定位设备'), findsOneWidget);
+    expect(find.text(_zh.qrMatchFound), findsOneWidget);
     expect(find.text('NE101-A1B2C3'), findsOneWidget);
 
     // This harness never leaves the scan family (no connect here), so the
@@ -177,11 +180,11 @@ void main() {
         picker: () async => 'picked.png');
     await _settle(tester);
 
-    await tester.tap(find.text('下一步'));
+    await tester.tap(find.text(_zh.qrNext));
     await _settle(tester);
 
     // Assert: the quiet no-camera hint appears, capture never runs.
-    expect(find.text('未检测到摄像头，可切换到上传图片识别'), findsOneWidget);
+    expect(find.text(_zh.qrCameraNone), findsOneWidget);
     expect(qrSource.captures, 0);
 
     // Act: upload mode, pick a photo — same parser, same auto-advance.
@@ -209,16 +212,16 @@ void main() {
         picker: () async => 'blurry.png');
     await _settle(tester);
 
-    await tester.tap(find.text('下一步'));
+    await tester.tap(find.text(_zh.qrNext));
     await _settle(tester);
 
     // Act: upload a photo that does not decode to a spec QR.
     await _uploadFlow(tester, controller);
 
     // Assert: the no-barcode hint, no focus, still on the input step.
-    expect(find.text('未识别到二维码，请换一张更清晰的图片'), findsOneWidget);
+    expect(find.text(_zh.qrUploadInvalid), findsOneWidget);
     expect(controller.qrFocusSuffix, isNull);
-    expect(find.text('拍照识别'), findsOneWidget);
+    expect(find.text(_zh.qrModeCamera), findsOneWidget);
 
     controller.dispose();
   });
@@ -240,7 +243,7 @@ void main() {
         picker: () async => 'foreign.png');
     await _settle(tester);
 
-    await tester.tap(find.text('下一步'));
+    await tester.tap(find.text(_zh.qrNext));
     await _settle(tester);
 
     // Act: pick the readable-but-foreign image.
@@ -248,10 +251,10 @@ void main() {
 
     // Assert: the foreign hint names the decoded text, and the walkthrough
     // never focuses a device.
-    expect(find.textContaining('不是设备码'), findsOneWidget);
+    expect(find.textContaining(_zh.qrUploadForeign('https://example.com/pay')), findsOneWidget);
     expect(find.textContaining('https://example.com/pay'), findsOneWidget);
     expect(controller.qrFocusSuffix, isNull);
-    expect(find.text('拍照识别'), findsOneWidget);
+    expect(find.text(_zh.qrModeCamera), findsOneWidget);
 
     controller.dispose();
   });
@@ -340,7 +343,7 @@ void main() {
     await _settle(tester); // self-check passes, scanning starts
 
     // Step 1 mounts the live scanner (not the stills one).
-    await tester.tap(find.text('下一步'));
+    await tester.tap(find.text(_zh.qrNext));
     await _settle(tester);
     expect(find.text('live'), findsOneWidget);
 

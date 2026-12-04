@@ -17,7 +17,7 @@ What you want to happen.
 
 **Device / transport affected** (if applicable)
 
-NE101 / NE301 / NE503, and the transport (BLE / softAP / LAN).
+NE101 / NE301 / NE503 / EK410, and the transport (BLE / softAP / LAN).
 
 **Alternatives you've considered**
 

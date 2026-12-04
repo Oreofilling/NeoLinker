@@ -1,5 +1,5 @@
-// M5 join 原语纯逻辑测试：结构体布局锁定（x64）、开放网络 profile XML
-// 生成、candidateId → SSID 还原。wlanapi 调用本身在 Windows 真机 smoke 覆盖。
+// Pure join tests cover x64 struct layout, open-network profile XML, and
+// candidateId-to-SSID mapping. Windows hardware checks cover actual wlanapi calls.
 library;
 
 import 'dart:ffi';
@@ -25,12 +25,12 @@ void main() {
   });
 
   group('FFI struct layout pins (x64)', () {
-    // wlanapitypes.h: mode@0 + strProfile@8 + 两个指针 + 两个尾枚举。
+    // wlanapitypes.h: mode at 0, strProfile at 8, two pointers, then two enums.
     test('WLAN_CONNECTION_PARAMETERS sizeof 40', () {
       expect(sizeOf<WlanConnectionParameters>(), 40);
     });
 
-    // isState@0 mode@4 profileName@8(512) ssid@524(32) … reason@576。
+    // isState@0 mode@4 profileName@8(512) ssid@524(32) … reason@576.
     test('WLAN_CONNECTION_ATTRIBUTES sizeof 580', () {
       expect(sizeOf<WlanConnectionAttributes>(), 580);
     });
@@ -43,7 +43,7 @@ void main() {
       expect(xml, contains('<authentication>open</authentication>'));
       expect(xml, contains('<encryption>none</encryption>'));
       expect(xml, contains('<connectionType>ESS</connectionType>'));
-      // 无密码元素：开放网络 profile 绝不携带共享密钥。
+      // An open-network profile must never contain a shared-key element.
       expect(xml.contains('sharedKey'), isFalse);
       expect(xml.contains('keyMaterial'), isFalse);
     });

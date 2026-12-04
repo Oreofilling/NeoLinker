@@ -1,21 +1,20 @@
 name: ble_universal
-description: CT-Prov/1 universal_ble 具体适配（扫描桥 + GATT 通道实现；Windows 优先真机 PoC 后冻结）
+description: CT-Prov/1 universal_ble discovery bridge and GATT channel implementation.
 publish_to: none
 version: 0.1.0
 environment:
   sdk: ^3.5.0
 dependencies:
-  # Windows 系统配对走原生方法通道（system_pairing.dart），显式声明
-  # flutter 依赖（原先靠 universal_ble 传递可用，但触发包引用告警）。
+  # Declare flutter explicitly for the Windows native pairing MethodChannel instead of
+  # relying on universal_ble's transitive dependency.
   flutter:
     sdk: flutter
   ble_adapter:
     path: ../ble_adapter
   discovery_domain:
     path: ../discovery_domain
-  # 固定 3.1.2：真机 PoC（NE101 往返 3 连）验证过的版本；编译机的
-  # 插件符号链接需手工换成目录联接（mklink /J）才能过 CMake，版本
-  # 随意漂移会让已验证的联接目标失配，故锁死。
+  # Pin the hardware-verified universal_ble 3.1.2. Windows hosts using directory
+  # junctions must point them to this resolved plugin version.
   universal_ble: 3.1.2
 dev_dependencies:
   test: ^1.24.0

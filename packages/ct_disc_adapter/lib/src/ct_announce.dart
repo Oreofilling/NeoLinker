@@ -1,4 +1,4 @@
-/// ct-announce payload parsing (CT_DISC_PROTOCOL v1.2.0 wire format).
+/// ct-announce payload parsing (docs/ct-disc-protocol.md v1.2.0 wire format).
 ///
 /// Devices announce every 5 s on multicast 239.255.255.250:19850:
 /// `{"type":"ct-announce","product","sn","mac","ip","fw","port","hw",

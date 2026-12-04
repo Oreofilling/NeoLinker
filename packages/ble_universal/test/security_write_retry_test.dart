@@ -2,7 +2,7 @@ import 'package:ble_universal/src/security_write_retry.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('成功写入不重试', () async {
+  test('successful write is not retried', () async {
     var writes = 0;
 
     await writeWithSecurityRetry(
@@ -16,7 +16,7 @@ void main() {
     expect(writes, 1);
   });
 
-  test('认证未完成时等待并重试同一次写入', () async {
+  test('authentication pending waits and retries the same write', () async {
     var writes = 0;
     final retries = <int>[];
 
@@ -34,7 +34,7 @@ void main() {
     expect(retries, <int>[1, 2]);
   });
 
-  test('非认证错误立即原样抛出', () async {
+  test('non-authentication errors propagate immediately', () async {
     final failure = StateError('device disconnected');
 
     await expectLater(
@@ -47,7 +47,7 @@ void main() {
     );
   });
 
-  test('认证等待次数耗尽后抛出最后一次错误', () async {
+  test('exhausted authentication retries throw the last error', () async {
     var writes = 0;
 
     await expectLater(

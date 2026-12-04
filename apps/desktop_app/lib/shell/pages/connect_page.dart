@@ -9,10 +9,9 @@ import '../../l10n/app_localizations.dart';
 import '../../provisioning/provisioning_controller.dart';
 import '../widgets/web_console_dialog.dart';
 
-/// 建立连接页（v7d timeline）：配对 → GATT 链路 → 读设备信息 → 读能力，
-/// 纵向时间线呈现——已完成绿勾、当前步青色脉冲点、未开始灰圈，连接线
-/// 按进度着色，右侧显示每步耗时；连接/能力失败给出原因并可返回候选
-/// 列表重试（NE101 断开后仍在配置模式，可立即重试）。
+/// Connection timeline: pairing, GATT, device information, and capabilities. Completed
+/// steps are green, the current step pulses cyan, and pending steps are gray. Show
+/// elapsed time and actionable failures; NE101 can retry immediately after disconnect.
 class ConnectPage extends StatefulWidget {
   const ConnectPage({super.key, required this.controller});
 
@@ -129,7 +128,8 @@ class _ConnectPageState extends State<ConnectPage> {
       l.connectReadingInfo,
       l.connectReadingCaps,
     ];
-    // 相位 → 当前步序：connecting 覆盖前两步，readingCapabilities 后两步。
+    // Map phases to steps: connecting covers the first two, readingCapabilities the
+    // last two.
     final currentIndex = switch (phase) {
       SessionPhase.connecting => controller.connectSteps.isEmpty ? 0 : 1,
       SessionPhase.readingCapabilities => controller.deviceInfo == null ? 2 : 3,

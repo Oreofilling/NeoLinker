@@ -10,7 +10,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  /// 构造记录调用的编排器。
+  /// Builds an orchestrator that records hook calls.
   (
     CtSystemPairing,
     List<String> steps,
@@ -45,7 +45,7 @@ void main() {
     return (pairing, steps, paired, nativeCalls, fallbackCalls);
   }
 
-  test('已配对：直接复用 bond，不触发任何配对调用', () async {
+  test('already paired device reuses the bond without pairing calls', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final (pairing, steps, paired, nativeCalls, fallbackCalls) = makePairing(
       isPairedResult: true,
@@ -59,7 +59,7 @@ void main() {
     expect(steps.last, 'pre-open: isPaired=true');
   });
 
-  test('Windows 原生通道成功：回报状态且不触碰回退', () async {
+  test('Windows native pairing returns status without fallback', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final (pairing, steps, _, nativeCalls, fallbackCalls) = makePairing(
       isPairedResult: false,
@@ -75,7 +75,7 @@ void main() {
     );
   });
 
-  test('Windows 原生通道缺失：回退 universal_ble pair', () async {
+  test('missing Windows native channel falls back to universal_ble', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final (pairing, steps, _, nativeCalls, fallbackCalls) = makePairing(
       isPairedResult: false,
@@ -89,7 +89,7 @@ void main() {
     expect(steps, contains('pre-open: native channel missing; fallback'));
   });
 
-  test('Windows 原生配对失败：抛出携带状态信息的 CtPairingException', () async {
+  test('Windows pairing failure throws CtPairingException with status', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final (pairing, _, _, _, fallbackCalls) = makePairing(
       isPairedResult: false,
@@ -114,7 +114,7 @@ void main() {
     expect(fallbackCalls, isEmpty);
   });
 
-  test('Windows 原生配对超时：转为 CtPairingException', () async {
+  test('Windows pairing timeout becomes CtPairingException', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final (pairing, _, _, _, _) = makePairing(
       isPairedResult: false,
@@ -127,7 +127,7 @@ void main() {
     );
   });
 
-  test('无配对 API 的平台：交给设备侧安全请求，不发起配对', () async {
+  test('platform without a pairing API relies on device security requests', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final (pairing, steps, _, nativeCalls, fallbackCalls) = makePairing(
       isPairedResult: false,
@@ -144,7 +144,7 @@ void main() {
     );
   });
 
-  test('有配对 API 的非 Windows 平台：走通用 pair', () async {
+  test('non-Windows platform with a pairing API uses generic pair', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     final (pairing, steps, _, nativeCalls, fallbackCalls) = makePairing(
       isPairedResult: false,

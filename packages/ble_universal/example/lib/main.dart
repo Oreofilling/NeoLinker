@@ -1,8 +1,8 @@
-/// CT-Prov/1 真机 PoC 界面：扫描 → 点选设备 → §3 连接序列 →
-/// device.info.get → session.close，每一步写入底部日志。
+/// CT-Prov hardware diagnostic UI: scan, select, connect, device.info.get, and
+/// session.close, with each step recorded in the log pane.
 ///
-/// 运行前提：Windows 主机带蓝牙射频（内置或 USB dongle），设备端固件
-/// 已进配置模式并按 §4.2 广播。
+/// Requires a Windows host with BLE and a device advertising in configuration mode
+/// according to the protocol.
 library;
 
 import 'dart:async';
@@ -55,7 +55,7 @@ class _PocHomePageState extends State<PocHomePage> {
   @override
   void initState() {
     super.initState();
-    // 启动即自检（SessionPhase.selfChecking 的入口动作）。
+    // Run the self-check at startup, entering SessionPhase.selfChecking.
     unawaited(widget.autoRun ? _runAutomatic() : _selfCheck());
   }
 
@@ -111,7 +111,8 @@ class _PocHomePageState extends State<PocHomePage> {
       return;
     }
     setState(() => _scanning = true);
-    // 扫描门禁：自检未通过先跑修复（授权/开射频），仍不通过则不启动。
+    // Before scanning, attempt permission/radio repair if needed; do not start until
+    // ready.
     final environment = _environment;
     if (environment == null || !environment.canScan) {
       final report = await UniversalCtEnvironment.ensureReady();
@@ -129,8 +130,8 @@ class _PocHomePageState extends State<PocHomePage> {
       }
       setState(() => _devices[record.deviceId] = record);
     });
-    // 诊断：订阅 universal_ble 原始扫描流。前 30 条逐条打日志、其后每 50 条
-    // 打一条，用于区分"插件没送达广播"还是"送达但 CT 解析失败"。
+    // Subscribe to raw universal_ble advertisements. Log the first 30 and every 50
+    // thereafter to distinguish missing plugin delivery from CT parsing failures.
     _rawSeen = 0;
     _rawSub = UniversalBle.scanStream.listen((device) {
       _rawSeen++;
@@ -155,7 +156,7 @@ class _PocHomePageState extends State<PocHomePage> {
     }
   }
 
-  /// 停止扫描并回收两侧订阅（toggle 停止与点选设备共用）。
+  /// Stops scanning and releases both subscriptions for toggle and device selection.
   Future<void> _stopScan(String reason) async {
     await _scanner.stop();
     await _recordSub?.cancel();
@@ -166,11 +167,11 @@ class _PocHomePageState extends State<PocHomePage> {
     _appendLog(reason);
   }
 
-  /// 对选中设备跑完一次 F1 往返：连接序列 → device.info.get →
-  /// session.close → 断链。任何一步异常都记日志并确保链路回收。
+  /// Runs a full connection, device.info.get, session.close, and disconnect sequence.
+  /// Log any failure and always release the link.
   Future<void> _runRoundtrip(String deviceId) async {
     if (_busy) return;
-    // 扫描中点选 = 已找到目标：先停扫再连接，否则只能静默忽略。
+    // Selecting a target during scanning stops discovery before connecting.
     if (_scanning) {
       await _stopScan('scan stopped (device selected)');
     }
@@ -179,14 +180,13 @@ class _PocHomePageState extends State<PocHomePage> {
     _appendLog('connect ${record?.info.displayName ?? deviceId}');
     UniversalCtGattChannel? channel;
     try {
-      // 先独立完成系统 bonding，再建立本应用的 GATT 会话（§4.4 桌面流）。
-      // Windows 10 绕开 universal_ble 的 ProvidePin/自动保护等级分支，走
-      // runner 原生通道的 ConfirmOnly + Encryption，并保留完整的
-      // DevicePairingResultStatus（编排细节已下沉到 establishSystemBond）。
+      // Complete system bonding before opening GATT. On Windows 10, use native
+      // ConfirmOnly/Encryption pairing to avoid universal_ble's PIN/protection branch
+      // and retain detailed statuses; establishSystemBond owns orchestration.
       await establishSystemBond(deviceId, onStep: _appendLog);
 
-      // onStep：连接序列分步日志（连接/枚举/META/订阅/MTU/安全策略），
-      // 异常前最后一条即失败点。
+      // onStep logs connection, discovery, META, subscription, MTU, and security
+      // progress. The final step before an exception identifies the failure.
       channel = await UniversalCtGattChannel.open(deviceId, onStep: _appendLog);
       _appendLog(
         'connected, mtu=${channel.mtu}, '

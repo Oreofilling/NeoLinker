@@ -27,7 +27,7 @@ void main() {
     ),
   );
 
-  test('可靠负载全字段映射', () {
+  test('reliable payload maps every candidate field', () {
     final candidate = bleCandidateFromRecord(record(), now: () => t0);
 
     expect(candidate.candidateId, '9C:13:9E:BB:C6:DE');
@@ -40,7 +40,7 @@ void main() {
     expect(candidate.lastSeen, t0);
   });
 
-  test('已知忙时强制不可配置（§4.2.2）', () {
+  test('known BUSY forces provisioning off', () {
     final candidate = bleCandidateFromRecord(
       record(busy: true, provisionable: false),
       now: () => t0,
@@ -50,7 +50,7 @@ void main() {
     expect(candidate.provisionable, isFalse);
   });
 
-  test('负载不可靠时标志缺失按可继续取向且 macSuffix 置空', () {
+  test('unreliable payload defaults to connectable with no MAC suffix', () {
     final candidate = bleCandidateFromRecord(
       record(
         macSuffix: null,
@@ -68,7 +68,7 @@ void main() {
     expect(candidate.provisionable, isTrue);
   });
 
-  test('macSuffix 归一为大写', () {
+  test('MAC suffix is normalized to uppercase', () {
     final candidate = bleCandidateFromRecord(
       record(macSuffix: 'a1b2c3'),
       now: () => t0,
@@ -77,12 +77,12 @@ void main() {
     expect(candidate.macSuffix, 'A1B2C3');
   });
 
-  group('BLE 通道就绪映射（M2-3）', () {
+  group('BLE channel readiness mapping', () {
     ChannelReadiness map(CtBleReadiness readiness) => bleChannelReadiness(
       CtEnvironmentReport(readiness: readiness, detail: 'diag'),
     );
 
-    test('ready → available，reason 沿用枚举名', () {
+    test('ready maps to available with its enum reason', () {
       final entry = map(CtBleReadiness.ready);
       expect(entry.channel, DiscoveryChannel.ble);
       expect(entry.capability, ChannelCapability.available);
@@ -90,14 +90,14 @@ void main() {
       expect(entry.detail, 'diag');
     });
 
-    test('transient → limited（稍后重检可恢复）', () {
+    test('transient maps to limited and can recover on recheck', () {
       expect(
         map(CtBleReadiness.transient).capability,
         ChannelCapability.limited,
       );
     });
 
-    test('射频关/未授权/不支持 → unavailable', () {
+    test('powered off, unauthorized, and unsupported map to unavailable', () {
       expect(
         map(CtBleReadiness.poweredOff).capability,
         ChannelCapability.unavailable,

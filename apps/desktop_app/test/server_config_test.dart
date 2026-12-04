@@ -10,6 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provisioning_session/provisioning_session.dart';
 
 import 'provisioning_fakes.dart';
+import 'package:desktop_app/l10n/app_localizations_zh.dart';
+
+final _zh = AppLocalizationsZh();
 
 // The NE101 profile exposes a Webhook header rather than NE301's secret.
 // The form must follow these advertised fields, independently of the model.
@@ -108,7 +111,7 @@ Future<void> _connect(
   );
   await _pump(tester);
   expect(controller.phase, SessionPhase.resultsAvailable);
-  await tester.tap(find.text('连接').first);
+  await tester.tap(find.text(_zh.scanSelect).first);
   await _pump(tester);
   expect(controller.phase, SessionPhase.choosingSections);
   expect(controller.deviceInfo?.model, model);
@@ -138,7 +141,7 @@ Future<void> _enter(
 }
 
 Future<void> _submit(WidgetTester tester) async {
-  final submit = find.text('下发配置');
+  final submit = find.text(_zh.formSubmit);
   await tester.ensureVisible(submit);
   await tester.tap(submit);
   await _pump(tester);
@@ -160,8 +163,8 @@ void main() {
       await _mount(tester, controller);
       await _connect(tester, source, controller, model: model);
 
-      final services = find.text('服务器与数据上报');
-      final networks = find.text('通讯通道');
+      final services = find.text(_zh.cfgGroupService);
+      final networks = find.text(_zh.cfgGroupNetwork);
       expect(services, findsOneWidget);
       expect(networks, findsOneWidget);
       expect(
@@ -169,7 +172,7 @@ void main() {
         lessThan(tester.getTopLeft(networks).dy),
       );
 
-      await _openModule(tester, 'MQTT 数据推送');
+      await _openModule(tester, _zh.secMqtt);
       final host = tester.widget<TextField>(_field('mqtt', 'host'));
       expect(host.controller?.text, 'mqtt.example.com');
       await _enter(tester, 'mqtt', 'host', '$model-broker.example.com');
@@ -199,7 +202,7 @@ void main() {
 
       await _mount(tester, controller);
       await _connect(tester, source, controller, model: model);
-      await _openModule(tester, 'Webhook 数据推送');
+      await _openModule(tester, _zh.secWebhook);
       final authField = model == 'NE101' ? 'header' : 'secret';
       final otherAuthField = model == 'NE101' ? 'secret' : 'header';
       expect(_field('webhook', otherAuthField), findsNothing);
@@ -243,26 +246,26 @@ void main() {
 
     await _mount(tester, controller);
     await _connect(tester, source, controller, model: 'NE301');
-    await _openModule(tester, 'MQTT 数据推送');
+    await _openModule(tester, _zh.secMqtt);
     expect(
       tester.widget<TextField>(_field('mqtt', 'host')).controller?.text,
       'saved.example.com',
     );
     await _enter(tester, 'mqtt', 'host', 'edited.example.com');
-    await tester.tap(find.text('返回模块选择'));
+    await tester.tap(find.text(_zh.cfgBackToModules));
     await _pump(tester);
-    await _openModule(tester, 'Webhook 数据推送');
+    await _openModule(tester, _zh.secWebhook);
     await _enter(tester, 'webhook', 'url', 'https://hooks.example.com/images');
-    await tester.tap(find.text('返回模块选择'));
+    await tester.tap(find.text(_zh.cfgBackToModules));
     await _pump(tester);
-    await _openModule(tester, 'MQTT 数据推送');
+    await _openModule(tester, _zh.secMqtt);
     expect(
       tester.widget<TextField>(_field('mqtt', 'host')).controller?.text,
       'edited.example.com',
     );
-    await tester.tap(find.text('返回模块选择'));
+    await tester.tap(find.text(_zh.cfgBackToModules));
     await _pump(tester);
-    await _openModule(tester, 'Webhook 数据推送');
+    await _openModule(tester, _zh.secWebhook);
     expect(
       tester.widget<TextField>(_field('webhook', 'url')).controller?.text,
       'https://hooks.example.com/images',
@@ -292,11 +295,11 @@ void main() {
 
     await _mount(tester, controller);
     await _connect(tester, source, controller, model: 'NE301');
-    await _openModule(tester, 'MQTT 数据推送');
+    await _openModule(tester, _zh.secMqtt);
     await _enter(tester, 'mqtt', 'host', 'first-device.example.com');
     await _submit(tester);
     expect(controller.phase, SessionPhase.completed);
-    await tester.tap(find.text('配置下一台设备'));
+    await tester.tap(find.text(_zh.resultNextDevice));
     await _pump(tester);
     expect(controller.phase, SessionPhase.scanning);
     await _connect(
@@ -307,16 +310,16 @@ void main() {
       candidateId: 'next-device',
       suffix: 'DDEEFF',
     );
-    await _openModule(tester, 'MQTT 数据推送');
+    await _openModule(tester, _zh.secMqtt);
     expect(
       tester.widget<TextField>(_field('mqtt', 'host')).controller?.text,
       'second.example.com',
     );
     expect(controller.editingSections, ['mqtt']);
     expect(second.lastConfigSet, isNull);
-    await tester.tap(find.text('返回模块选择'));
+    await tester.tap(find.text(_zh.cfgBackToModules));
     await _pump(tester);
-    await _openModule(tester, 'Webhook 数据推送');
+    await _openModule(tester, _zh.secWebhook);
     expect(_field('webhook', 'header'), findsOneWidget);
     expect(_field('webhook', 'secret'), findsNothing);
   });

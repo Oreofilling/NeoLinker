@@ -1,5 +1,5 @@
 name: discovery_domain
-description: 设备发现领域层（三路通道与候选归一化，M2 填充适配器）
+description: Discovery candidates, readiness, and cross-channel registry normalization.
 publish_to: none
 version: 0.1.0
 environment:

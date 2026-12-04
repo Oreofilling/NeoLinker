@@ -8,8 +8,8 @@ enum NLButtonVariant { primary, secondary, ghost, destructive }
 
 enum NLButtonSize { md, sm, xs }
 
-/// 按钮体系：primary 单色实心 / secondary 仅边框 / ghost 透明 / destructive 错误实心。
-/// 高度 md=40 / sm=36 / xs=28。
+/// Buttons: monochrome primary, outlined secondary, transparent ghost, and error-filled
+/// destructive. Heights: md 40, sm 36, xs 28.
 ///
 /// v7d interaction states: hover and pressed each shift the surface one
 /// step (overlay tint on solid variants, border + fill on outlined ones),

@@ -1,15 +1,15 @@
-/// GATT 分片层（§5）：发送侧切片器与 message_id 分配器。
-/// 非末片恰好装满 payload_max，与黄金向量的切片逐字节一致。
+/// Sender-side fragment slicer and message ID allocator. Nonfinal fragments fill
+/// payload_max and match golden vectors byte for byte.
 library;
 
 import 'dart:convert' show utf8;
 
 import 'fragment.dart';
 
-/// 把一个逻辑包按 MTU 切片为帧序列（含 5 字节分片头，按序发出即可）。
+/// Slices a logical packet by MTU into ordered frames with five-byte headers.
 ///
-/// 抛 [ArgumentError]：负载超过 4096 上限，或在给定 MTU 下片数超过
-/// fragment_count 上限 255（MTU 23 下最大 3825 字节）。
+/// Throws [ArgumentError] above 4096 bytes or 255 fragments. At MTU 23 the fragment
+/// limit permits at most 3825 bytes.
 List<List<int>> slicePacket({
   required int mtu,
   required ProvPacketKind kind,
@@ -46,13 +46,13 @@ List<List<int>> slicePacket({
   return frames;
 }
 
-/// 分片层 message_id 分配器（每方向一个，取模 256 回绕递增）。
+/// One message_id allocator per direction, incrementing modulo 256.
 final class MessageIdAllocator {
   MessageIdAllocator({int start = 0}) : _next = start % 256;
 
   int _next;
 
-  /// 取出下一个 message_id（0..255 循环）。
+  /// Returns the next message_id, cycling through 0..255.
   int next() {
     final id = _next;
     _next = (_next + 1) % 256;

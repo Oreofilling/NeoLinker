@@ -20,8 +20,8 @@ add_executable(${BINARY_NAME} WIN32
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
 
-# C++/WinRT 的协程投影（对 PairAsync 的 co_await）要求 C++20。只影响应用
-# runner 目标；Flutter 与插件目标维持各自的编译设置。
+# C++/WinRT co_await on PairAsync requires C++20. Apply it only to the app runner;
+# Flutter and plugin targets keep their own settings.
 target_compile_features(${BINARY_NAME} PRIVATE cxx_std_20)
 
 # Add preprocessor definitions for the build version.

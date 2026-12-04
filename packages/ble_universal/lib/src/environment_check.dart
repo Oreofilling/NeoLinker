@@ -1,10 +1,10 @@
-/// 客户端环境自检（SessionPhase.selfChecking 的具体载体）：探测本机蓝牙
-/// 可用性与运行时权限，给出能否扫描的结论与修复动作。
+/// Client environment self-check: probes Bluetooth availability and runtime
+/// permissions, reporting scan readiness and repair actions.
 library;
 
 import 'package:universal_ble/universal_ble.dart';
 
-/// 自检结论。transient（unknown/resetting）稍后重试即可恢复。
+/// Readiness states; unknown/resetting are transient and can recover on retry.
 enum CtBleReadiness {
   ready,
   poweredOff,
@@ -13,7 +13,7 @@ enum CtBleReadiness {
   transient,
 }
 
-/// 一次自检的结果；detail 为英文诊断串（PoC 工具直接展示）。
+/// One self-check result with an English diagnostic detail for the hardware tool.
 final class CtEnvironmentReport {
   const CtEnvironmentReport({required this.readiness, required this.detail});
 
@@ -23,8 +23,8 @@ final class CtEnvironmentReport {
   bool get canScan => readiness == CtBleReadiness.ready;
 }
 
-/// 平台可用性 + 权限 → 自检结论（纯映射，可单测）。
-/// 权限未授予优先于射频状态：授权后 availability 才有意义。
+/// Pure availability/permission mapping. Missing permission takes precedence because
+/// radio availability is meaningful only after authorization.
 CtBleReadiness ctReadinessFrom(
   AvailabilityState state, {
   bool? permissionGranted,
@@ -52,8 +52,8 @@ String _describe(AvailabilityState state) => switch (state) {
 final class UniversalCtEnvironment {
   const UniversalCtEnvironment._();
 
-  /// 探测一次：蓝牙可用性；平台需要运行时权限时一并检查。
-  /// 探测本身失败按 transient 处理并携带原因。
+  /// Probes Bluetooth and required runtime permissions once. Probe exceptions become
+  /// transient results with details.
   static Future<CtEnvironmentReport> probe() async {
     try {
       final state = await UniversalBle.getBluetoothAvailabilityState();
@@ -74,14 +74,15 @@ final class UniversalCtEnvironment {
     }
   }
 
-  /// 自检 → 修复可修项（授权、开射频）→ 复检。不抛错：结果以报告返回。
+  /// Checks, repairs permission/radio state, and rechecks. Returns reports instead of
+  /// throwing.
   static Future<CtEnvironmentReport> ensureReady() async {
     var report = await probe();
     if (report.readiness == CtBleReadiness.unauthorized) {
       try {
         await UniversalBle.requestPermissions();
       } catch (_) {
-        // 授权被拒/失败由复检结果呈现。
+        // Permission denial/failure is reflected by the repeat probe.
       }
       report = await probe();
     }
@@ -92,7 +93,7 @@ final class UniversalCtEnvironment {
           report = await probe();
         }
       } catch (_) {
-        // 开射频失败由原报告呈现。
+        // A failed radio-enable attempt retains the original report.
       }
     }
     return report;

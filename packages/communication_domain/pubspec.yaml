@@ -1,5 +1,5 @@
 name: communication_domain
-description: 通讯模式与节配置联合类型（M3 填充字段门控与校验）
+description: Communication section types, capability-gated validation, and payload assembly.
 publish_to: none
 version: 0.1.0
 environment:

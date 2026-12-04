@@ -2,8 +2,8 @@ import 'app_localizations.dart';
 
 import 'package:discovery_domain/discovery_domain.dart';
 
-/// 通道 / 通道能力 / 自检原因 的本地化查表（稳定标识 → ARB 文案）。
-/// 未覆盖的 reason 原样返回，页面可同时展示 detail 诊断串。
+/// Maps channel, capability, and readiness identifiers to ARB copy. Unknown reasons
+/// pass through so pages can show diagnostic details.
 extension ChannelL10n on AppLocalizations {
   String channelLabel(DiscoveryChannel channel) => switch (channel) {
     DiscoveryChannel.ble => channelBle,

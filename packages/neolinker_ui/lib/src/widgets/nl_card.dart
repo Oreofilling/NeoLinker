@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import '../tokens.dart';
 
-/// 静态卡片：仅边框、无阴影（NL 设计规范 v7d：内容靠底色差浮起，卡片不加投影）。
-/// [interactive] 提供手型光标 + 悬停描边加深（150ms）；[elevated] 仅供弹窗/
-/// 浮层使用（轻阴影，见 [NLShadows.overlay]）。
+/// Content cards use borders and surface contrast without shadows. [interactive] adds a
+/// pointer cursor and darker hover border. [elevated] is reserved for overlays using
+/// [NLShadows.overlay].
 class NLCard extends StatefulWidget {
   const NLCard({
     super.key,

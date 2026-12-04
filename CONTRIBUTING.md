@@ -1,75 +1,74 @@
 # Contributing to NeoLinker
 
-Thanks for your interest in improving NeoLinker! Bug reports, fixes, docs,
-and translation improvements are all welcome. For feature work, please open
-an issue first so we can align on scope before you invest time.
+Bug reports, fixes, documentation, and translations are welcome. For major
+features, open an issue first to align on scope.
 
-## Setting up
+## Setup and verification
 
-Follow the build instructions in the
-[README](README.md#build-from-source) — the short version:
+Install Flutter **3.47.8** (Dart 3.13.7), matching CI, and Python 3 for
+repository hygiene checks. Windows native builds need Visual Studio 2022
+C++ desktop tools and NuGet on PATH. macOS builds need Xcode and CocoaPods.
+See [README](README.md#build-from-source) for app build commands.
 
-1. Install Flutter 3.47.8 (the version CI pins; newer stable versions
-   currently fail `flutter analyze` on deprecation infos this tree hasn't
-   migrated to).
-2. Install Visual Studio 2022 Build Tools with the *Desktop development
-   with C++* workload, and make `nuget.exe` reachable on `PATH` (the
-   WebView2 plugin restores a NuGet package at build time).
-3. From `apps/desktop_app`:
+From the repository root:
 
-   ```bash
-   flutter pub get
-   flutter gen-l10n
-   flutter analyze
-   flutter test
-   ```
+```bash
+bash tool/ci.sh check
+```
 
-`tool/ci.sh` runs the same per-package analyze + test + release build
-pipeline that CI runs — use it as your pre-push check.
+This resolves dependencies, generates app localizations, analyzes, and
+tests every package, the BLE diagnostic example, and the desktop app.
+`build` adds a Windows release build; `build-macos` adds a macOS release
+build. Run native builds on their corresponding hosts. For Windows app
+integration tests and an optional device probe, use `tool/verify.ps1`;
+its reports and transcript go to the system temporary directory.
 
-## Where things live
+Before handing over a clean source workspace:
 
-This is a monorepo: the Windows app is in `apps/desktop_app`, and protocol,
-discovery, session, and UI logic live in versioned packages under
-`packages/` (see the [layout map](README.md#repository-layout)). Generally,
-fixes belong in the smallest package that contains the problem; the app
-mostly wires packages together.
+```bash
+python3 tool/repository.py check
+python3 tool/repository.py clean --dry-run
+python3 tool/repository.py clean
+```
+
+Dependency metadata, generated localizations/plugin registration, test
+output, and builds are reproducible and must not be committed. Icon/font
+assets are intentional application inputs and must be retained.
 
 ## Code conventions
 
-- **Language** — code, identifiers, and new code comments are in English.
-  UI copy is never hardcoded: add strings to both
-  `apps/desktop_app/lib/l10n/app_zh.arb` (template) and `app_en.arb`, then
-  run `flutter gen-l10n`.
-- **Design tokens** — widgets take colors from `context.nl.*`
-  (the generated token set in `neolinker_ui`), never raw hex or
-  `Colors.*` literals.
-- **Style** — match the surrounding code; `flutter analyze` must be clean
-  (warnings are fatal in CI, not just errors).
-- **Tests** — behavior changes come with tests. Widget tests pump real
-  widgets; protocol-level changes should extend the golden vectors in
-  `packages/test_vectors` where applicable.
+- Use English in identifiers, comments, test descriptions, diagnostics,
+  and configuration. Chinese UI text belongs in `app_zh.arb`; also update
+  `app_en.arb` and run `flutter gen-l10n` before analysis. Tests should use
+  localization getters. Preserve non-ASCII input fixtures with Unicode
+  escapes when testing byte lengths, URIs, or localized OS output.
+- Shared widgets receive localized labels from the app layer.
+- Use `context.nl` colors and the design tokens. `tokens.dart` is maintained
+  by hand under [design-rules.md](docs/design-rules.md); no token generator
+  is needed.
+- Match the surrounding style. Analysis warnings and infos are fatal in CI.
+- Add meaningful tests for behavior changes. Extend shared golden vectors
+  when changing the protocol; use host-aware seams for native behavior.
 
-## Commit messages
+The app is in `apps/desktop_app`; protocol, discovery, session, and UI code
+live under `packages/`. Prefer fixing the smallest responsible package.
 
-Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`,
-`refactor:`, `perf:`, `ci:`), imperative subject line ≤ 50 chars, no
-trailing period.
+## Commits and pull requests
 
-## Pull requests
+Use Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`,
+`refactor:`, `perf:`, `ci:`), an imperative subject under 50 characters,
+and no trailing period. Keep PRs focused, describe the final behavior and
+validation, and link related issues. The Windows and macOS CI jobs must
+pass. Native build coverage follows the workflow conditions described in
+[README](README.md#verification-and-cleanup).
 
-- Keep PRs focused; one logical change per PR.
-- CI (analyze + test + Windows release build) must pass.
-- Describe what changed and why; link related issues.
-- By contributing, you agree your contributions are licensed under the
-  [Apache-2.0](LICENSE) license of this repository.
+Contributions are licensed under this repository's [Apache-2.0](LICENSE).
 
-## Reporting bugs
+## Bug and security reports
 
-Use the issue templates (bug report / feature request). When reporting a
-bug, include the app version (shown in the sidebar footer), Windows
-version, device model, and the transport you used — and attach the runtime
-log at `%TEMP%\neolinker_desktop.log` if you can.
+Use the issue templates. Include the app version shown in the sidebar,
+OS version, device model, transport, and reproduction steps. Windows
+connection logs are written to `%TEMP%\neolinker_desktop.log`; attach the
+relevant log or exported receipt after removing sensitive details.
 
-**Security issues are not reported as public issues** — see
-[SECURITY.md](SECURITY.md).
+Report security issues privately using [SECURITY.md](SECURITY.md).

@@ -28,6 +28,7 @@
   "badgeChecking": "检测中",
   "selfcheckQueued": "等待检测",
   "btnPauseCountdown": "暂停倒计时",
+  "languageLabel": "中文",
   "tipToggleLang": "切换界面语言",
   "btnRecheck": "重新检测",
   "btnContinueToScan": "仍要进入扫描",

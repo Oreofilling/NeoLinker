@@ -1,11 +1,11 @@
-/// config.set / communication.scan / config.get 的结果形状（§9、§10）。
+/// Result shapes for config.set, communication.scan, and config.get.
 library;
 
 import 'package:ct_prov_core/ct_prov_core.dart';
 
 import 'session_exception.dart';
 
-/// config.set 结果：已持久化节名 + apply 提示（仅展示，不据此轮询）。
+/// Stored section names and an apply hint for display only, never polling.
 final class SetConfigResult {
   const SetConfigResult({required this.stored, this.apply});
 
@@ -38,7 +38,7 @@ final class SetConfigResult {
   final String? apply;
 }
 
-/// 扫描到的一个网络条目。
+/// One discovered network entry.
 final class ScanNetwork {
   const ScanNetwork({
     required this.networkId,
@@ -70,7 +70,7 @@ final class ScanNetwork {
       displayName: displayName,
       signal: signal,
       channel: channel,
-      // 已声明的扩展字段（halow 的 country/bandwidth_khz 等）原样保留。
+      // Retain declared extension fields, such as HaLow country/bandwidth_khz.
       extras: Map<String, Object?>.fromEntries(
         entry.entries
             .map(
@@ -88,19 +88,19 @@ final class ScanNetwork {
     );
   }
 
-  /// network_id（SSID 等）。
+  /// network_id, such as an SSID.
   final String networkId;
   final String displayName;
 
-  /// dBm。
+  /// dBm.
   final int signal;
   final int? channel;
 
-  /// 其余已声明字段（如 halow 条目的 country）。
+  /// Other declared fields, such as a HaLow entry's country.
   final Map<String, Object?> extras;
 }
 
-/// communication.scan 结果：一页条目 + 游标。
+/// One page of communication.scan entries and its cursor.
 final class ScanNetworksResult {
   const ScanNetworksResult({
     required this.section,
@@ -153,13 +153,14 @@ final class ScanNetworksResult {
   final String section;
   final List<ScanNetwork> items;
 
-  /// true 时 [cursor] 指向下一页（对客户端不透明，仅当前连接内有效）。
+  /// When true, [cursor] identifies the next page; it is opaque and valid only for this
+  /// connection.
   final bool more;
   final String cursor;
 }
 
-/// ok:false 统一映射：reason 用错误码小写蛇形（UI 可直接按码分支），
-/// message 保留原文（含大写错误码便于诊断）。
+/// Maps ok:false to a lowercase snake_case reason for UI branching. Preserve the raw
+/// message and uppercase device error code for diagnostics.
 ProvSessionException _rejected(ProvResponse response) {
   final error = response.error;
   final code = error?.codeName ?? 'UNKNOWN';

@@ -1,7 +1,6 @@
-/// BLE 通道发现源：UniversalCtScanner 记录 → 发现领域候选。
+/// BLE discovery source mapping UniversalCtScanner records into domain candidates.
 ///
-/// 实现 discovery_domain 的 [DiscoverySource] 端口（AP / CT-Disc 接入时
-/// 实现同一端口并入注册表）。
+/// Implements the shared [DiscoverySource] port also used by AP and CT-Disc sources.
 library;
 
 import 'dart:async';
@@ -11,9 +10,9 @@ import 'package:discovery_domain/discovery_domain.dart';
 import 'environment_check.dart';
 import 'universal_ct_scanner.dart';
 
-/// BLE 自检结论 → 通道就绪结论（M2-3）。ready → available；transient →
-/// limited（稍后重检可恢复）；其余（射频关/未授权/不支持）→ unavailable。
-/// reason 直接沿用 [CtBleReadiness] 的枚举名，UI 按稳定标识映射文案。
+/// Maps BLE readiness: ready to available, transient to limited, and
+/// powered-off/unauthorized/unsupported to unavailable. [CtBleReadiness] enum names are
+/// stable UI reason identifiers.
 ChannelReadiness bleChannelReadiness(CtEnvironmentReport report) =>
     ChannelReadiness(
       channel: DiscoveryChannel.ble,
@@ -28,11 +27,11 @@ ChannelReadiness bleChannelReadiness(CtEnvironmentReport report) =>
       detail: report.detail,
     );
 
-/// 把一条 BLE 扫描记录归一成发现候选。
+/// Normalizes one BLE scan record into a discovery candidate.
 ///
-/// 标志位缺失（负载不可靠，format_version 不支持等）时按可继续取向：
-/// busy 取 false、provisionable 取 true——协议要求不得因负载不认识而
-/// 隐藏或拒绝设备（§4.2.2）；已知忙时强制不可配置。[now] 仅测试注入用。
+/// Unreliable or unsupported payloads default to busy false and provisionable true:
+/// unknown data must not hide or reject devices. Known BUSY always blocks provisioning.
+/// [now] is injectable for tests.
 DiscoveryCandidate bleCandidateFromRecord(
   CtScanRecord record, {
   DateTime Function()? now,
@@ -50,7 +49,7 @@ DiscoveryCandidate bleCandidateFromRecord(
   );
 }
 
-/// BLE 发现源：包一层 [UniversalCtScanner]，把记录流映射为候选流。
+/// Wraps [UniversalCtScanner], mapping its record stream into candidates.
 final class BleDiscoverySource implements ChannelDiscoverySource {
   BleDiscoverySource({UniversalCtScanner? scanner, DateTime Function()? now})
     : _scanner = scanner ?? UniversalCtScanner(),

@@ -5,7 +5,8 @@ import '../tokens.dart';
 
 enum NLBadgeVariant { success, warning, error, info, muted }
 
-/// 状态徽章：小字号（11px）、圆角 sm、可选状态点。文本用前景色，不用纯色字。
+/// Small rounded status badge with an optional status dot. Text uses foreground colors
+/// rather than saturated status colors.
 class NLBadge extends StatelessWidget {
   const NLBadge({super.key, required this.label, this.variant = NLBadgeVariant.muted, this.dot = false});
 

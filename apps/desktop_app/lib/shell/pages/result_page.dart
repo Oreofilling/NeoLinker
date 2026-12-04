@@ -1,7 +1,7 @@
 // Delivery result page (v7d): the confirmed sections with an explicit
 // device identity block (name / serial / model / full completion stamp),
 // and a next-step row whose primary action starts the next device — a
-// provisioning bench works in loops, so "配置下一台设备" outranks "done".
+// provisioning bench works in loops, so "Configure next device" outranks "done".
 // Copy and export put the receipt where a ticket or a log can keep it.
 library;
 
@@ -28,10 +28,10 @@ class ResultPage extends StatefulWidget {
 }
 
 class _ResultPageState extends State<ResultPage> {
-  /// Transient copy/export feedback — the label swaps to 已复制/已导出 for
+  /// Transient copy/export feedback: the label swaps to Copied/Exported for
   /// two seconds ("no reaction" bugs are this app's oldest class). A failed
   /// or cancelled export flashes nothing: the save dialog already explained
-  /// itself, and a false "已导出" would be worse than silence.
+  /// itself, and a false "Exported" would be worse than silence.
   _ResultFeedback _feedback = _ResultFeedback.none;
   Timer? _feedbackTimer;
 

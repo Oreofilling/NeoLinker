@@ -1,6 +1,6 @@
 /// CT-Disc discovery source: joins the announcement multicast group on
 /// the allowed NICs, turns ct-announce datagrams into candidates
-/// (product flow 5.3), and solicits with ct-probe (CT_DISC_PROTOCOL
+/// (product flow 5.3), and solicits with ct-probe (docs/ct-disc-protocol.md
 /// v1.2.0 §3.3).
 ///
 /// Announces beacon every 5 s on their own; the ct-probe solicitation

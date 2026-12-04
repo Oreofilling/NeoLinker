@@ -19,6 +19,9 @@ import 'package:desktop_app/provisioning/provisioning_controller.dart';
 import 'package:desktop_app/services/settings_store.dart';
 
 import '../test/provisioning_fakes.dart';
+import 'package:desktop_app/l10n/app_localizations_zh.dart';
+
+final _zh = AppLocalizationsZh();
 
 void main() {
   // 3.47 integration_test follows AutomatedTestWidgetsFlutterBinding
@@ -75,11 +78,11 @@ void main() {
     for (var round = 1; round <= 2; round++) {
       source.emit(sampleCandidate(candidateId: 'dev-$round'));
       await settle(tester);
-      await tester.tap(find.text('连接'));
+      await tester.tap(find.text(_zh.scanSelect));
       await settle(tester, 20); // timeline -> capabilities -> module list
       expect(controller.phase, SessionPhase.choosingSections);
 
-      await tester.tap(find.text('Wi-Fi 联网'));
+      await tester.tap(find.text(_zh.secWifi));
       await settle(tester);
       expect(controller.phase, SessionPhase.editingConfig);
 
@@ -87,15 +90,15 @@ void main() {
       await tester.enterText(find.byType(TextField).at(0), 'probe-$round');
       await settle(tester);
 
-      await tester.tap(find.text('下发配置'));
+      await tester.tap(find.text(_zh.formSubmit));
       await settle(tester, 20);
       expect(controller.phase, SessionPhase.completed);
       expect(device.lastConfigSet?['wifi'], isNotNull);
       expect(find.text('NL24Q4001234'), findsOneWidget); // identity block
-      expect(find.text('完成时间'), findsOneWidget);
+      expect(find.text(_zh.resultAppliedAtLabel), findsOneWidget);
 
       if (round == 1) {
-        await tester.tap(find.text('配置下一台设备'));
+        await tester.tap(find.text(_zh.resultNextDevice));
         await settle(tester, 20); // cleaning -> scanning for round two
         expect(controller.phase, SessionPhase.scanning);
       }
@@ -103,9 +106,9 @@ void main() {
 
     // Both receipts landed in this launch's history. Rows lead with the
     // device name (serial is the fallback when the name is empty).
-    await tester.tap(find.text('历史会话'));
+    await tester.tap(find.text(_zh.navHistory));
     await settle(tester);
-    expect(find.text('本次运行记录'), findsOneWidget);
+    expect(find.text(_zh.histRunScope), findsOneWidget);
     expect(find.text('NE101-AABBCC'), findsNWidgets(2));
 
     controller.dispose();
@@ -133,9 +136,9 @@ void main() {
     await settle(tester); // zero hold: straight into scanning
     source.emit(sampleCandidate());
     await settle(tester);
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester, 20);
-    await tester.tap(find.text('Wi-Fi 联网'));
+    await tester.tap(find.text(_zh.secWifi));
     await settle(tester);
     await tester.enterText(find.byType(TextField).at(0), 'keep-me');
     await settle(tester);
@@ -144,9 +147,9 @@ void main() {
     link.add(false);
     await settle(tester, 12);
     expect(controller.phase, SessionPhase.linkLost);
-    expect(find.text('连接已断开'), findsOneWidget);
+    expect(find.text(_zh.linkLostTitle), findsOneWidget);
 
-    await tester.tap(find.text('重新连接'));
+    await tester.tap(find.text(_zh.linkLostReconnect));
     await settle(tester, 20); // pair -> connect -> session again
     expect(controller.phase, SessionPhase.editingConfig);
     expect(find.text('keep-me'), findsOneWidget);
@@ -169,20 +172,20 @@ void main() {
     await settle(tester);
     source.emit(sampleCandidate());
     await settle(tester);
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester, 20);
-    await tester.tap(find.text('Wi-Fi 联网'));
+    await tester.tap(find.text(_zh.secWifi));
     await settle(tester);
     await tester.enterText(find.byType(TextField).at(0), 'unsent');
     await settle(tester);
 
-    await tester.ensureVisible(find.text('取消会话'));
+    await tester.ensureVisible(find.text(_zh.btnCancelSession));
     await tester.pump();
-    await tester.tap(find.text('取消会话'));
+    await tester.tap(find.text(_zh.btnCancelSession));
     await settle(tester, 12);
-    expect(find.text('取消本次会话？'), findsOneWidget);
+    expect(find.text(_zh.cfgCancelDialogTitle), findsOneWidget);
 
-    await tester.tap(find.text('放弃并退出'));
+    await tester.tap(find.text(_zh.cfgCancelDiscard));
     await settle(tester, 12);
     expect(controller.phase, SessionPhase.scanning);
     expect(controller.drafts, isEmpty);

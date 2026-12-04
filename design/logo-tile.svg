@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="NeoLinker">
-  <!-- 链·N（主色砖）：elevated ink 圆角砖 + 反白标 + 暗面 accent 节点；app 图标基形。 -->
+  <!-- Chain-N application tile: elevated ink, reversed mark, and dark-surface accent node. -->
   <rect width="96" height="96" rx="21" fill="#16181D"/>
   <g stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" fill="none">
     <path d="M24 22 V74"/>

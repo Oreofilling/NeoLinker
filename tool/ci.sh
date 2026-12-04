@@ -15,8 +15,9 @@ if [ "$MODE" != "check" ] && [ "$MODE" != "build" ] && [ "$MODE" != "build-macos
   echo "usage: $0 [check|build|build-macos]" >&2
   exit 2
 fi
+python3 tool/repository.py check
 FAIL=0
-for p in packages/* apps/desktop_app; do
+for p in packages/* packages/ble_universal/example apps/desktop_app; do
   echo "== $p =="
   (cd "$p" \
     && flutter pub get \

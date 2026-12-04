@@ -244,7 +244,7 @@ void main() {
     test('non-ASCII rejected', () {
       expect(
         DeviceQrUri.tryParse(
-          'ctdev://guide-v1/A1B2C3?m=NE101&c=01&g=配置',
+          'ctdev://guide-v1/A1B2C3?m=NE101&c=01&g=\u914d\u7f6e',
         ),
         isNull,
       );

@@ -1,9 +1,9 @@
-/// 广播发现族向量：Advertising Data 27B 布局、Scan Response 名称、META Characteristic。
-/// 字节依据 CT_PROV_PROTOCOL.md §4（UUID 小端、偏移表、示例字节逐字节对齐）。
+/// Discovery vectors for 27-byte advertisements, scan-response names, and META. Bytes
+/// match protocol section 4 UUID order, offsets, and examples.
 library;
 
-/// Advertising Data 向量。expect 为 Client 解析后的发现记录；
-/// `modelCodeName` 仅在已知映射时出现，未知型号仍可解析与连接。
+/// Advertisement vector; expect is the client's parsed record. modelCodeName appears
+/// only for registered models; unknown models remain parseable/connectable.
 final class AdvertisingVector {
   const AdvertisingVector({
     required this.id,
@@ -18,8 +18,8 @@ final class AdvertisingVector {
   final Map<String, Object?> expect;
 }
 
-/// Scan Response 名称向量。`scanResponse` 为 null 时模拟名称缺失，
-/// expect.tempDisplayName 给出按 model_code + mac_suffix 生成的临时名。
+/// Name vector; null scanResponse simulates a missing name. expect.tempDisplayName uses
+/// model_code and mac_suffix.
 final class NameVector {
   const NameVector({
     required this.id,
@@ -34,7 +34,7 @@ final class NameVector {
   final Map<String, Object?> expect;
 }
 
-/// META Characteristic 向量（§4.3 二进制结构，≤20 字节）。
+/// META binary vectors, at most 20 bytes.
 final class MetaVector {
   const MetaVector({
     required this.id,
@@ -49,13 +49,15 @@ final class MetaVector {
   final Map<String, Object?> expect;
 }
 
-/// CT-Prov Service UUID `7B1E0001-9D5B-4B5B-8F6D-2A4C0B7E0100` 的广播小端字节序。
+/// Little-endian advertisement bytes for CT-Prov service UUID
+/// `7B1E0001-9D5B-4B5B-8F6D-2A4C0B7E0100`.
 const List<int> kServiceUuidLe = [
   0x00, 0x01, 0x7E, 0x0B, 0x4C, 0x2A, 0x6D, 0x8F, //
   0x5B, 0x4B, 0x5B, 0x9D, 0x01, 0x00, 0x1E, 0x7B,
 ];
 
-/// 拼装完整 Advertising Data：`02 01 06` + `17 21` + UUID 小端 + 6 字节发现负载。
+/// Builds Advertising Data: flags 02 01 06, AD header 17 21, little-endian UUID, and
+/// six protocol bytes.
 List<int> _adv({
   required int formatVersion,
   required int modelCode,
@@ -66,17 +68,17 @@ List<int> _adv({
   formatVersion, modelCode, ...macSuffix, flags,
 ];
 
-/// 拼装 Complete Local Name 的 Scan Response（Length = 1 + name 字节数）。
+/// Builds Complete Local Name scan response with length equal to one plus name bytes.
 List<int> _scanRsp(String name) => [1 + name.length, 0x09, ...name.codeUnits];
 
-/// 拼装 META：protocol_version + flags + name_length + ASCII 名称。
+/// Builds META from protocol_version, flags, name_length, and ASCII name.
 List<int> _meta({required int flags, required String name}) =>
     [0x01, flags, name.length, ...name.codeUnits];
 
 final List<AdvertisingVector> kAdvertisingVectors = [
   AdvertisingVector(
     id: 'adv-baseline-ne101',
-    description: '协议 §4.2.2 示例逐字节：NE101 / A1B2C3 / PROVISIONABLE',
+    description: 'Exact protocol advertisement example: NE101 / A1B2C3 / PROVISIONABLE',
     advData: _adv(formatVersion: 0x01, modelCode: 0x01, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x02),
     expect: {
       'formatVersion': 1,
@@ -89,7 +91,7 @@ final List<AdvertisingVector> kAdvertisingVectors = [
   ),
   AdvertisingVector(
     id: 'adv-ne301',
-    description: 'NE301 型号码 / 84C102 / PROVISIONABLE',
+    description: 'NE301 model code / 84C102 / PROVISIONABLE',
     advData: _adv(formatVersion: 0x01, modelCode: 0x02, macSuffix: [0x84, 0xC1, 0x02], flags: 0x02),
     expect: {
       'formatVersion': 1,
@@ -102,7 +104,7 @@ final List<AdvertisingVector> kAdvertisingVectors = [
   ),
   AdvertisingVector(
     id: 'adv-ek410',
-    description: 'EK410 型号码（EK410 固件 ct_prov.h CT_PROV_MODEL_CODE）/ A1B2C3 / PROVISIONABLE',
+    description: 'EK410 firmware CT_PROV_MODEL_CODE / A1B2C3 / PROVISIONABLE',
     advData: _adv(formatVersion: 0x01, modelCode: 0x03, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x02),
     expect: {
       'formatVersion': 1,
@@ -115,7 +117,7 @@ final List<AdvertisingVector> kAdvertisingVectors = [
   ),
   AdvertisingVector(
     id: 'adv-unknown-model',
-    description: '未知 model_code=0x3C：不隐藏不拒绝，仍解析 mac_suffix 并允许连接',
+    description: 'Unknown model_code 0x3C remains visible, parseable, and connectable',
     advData: _adv(formatVersion: 0x01, modelCode: 0x3C, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x02),
     expect: {
       'formatVersion': 1,
@@ -128,7 +130,7 @@ final List<AdvertisingVector> kAdvertisingVectors = [
   ),
   AdvertisingVector(
     id: 'adv-busy',
-    description: 'BUSY=1：显示为不可配置，不自动连接',
+    description: 'BUSY=1 disables provisioning and automatic connection',
     advData: _adv(formatVersion: 0x01, modelCode: 0x01, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x01),
     expect: {
       'formatVersion': 1,
@@ -141,7 +143,7 @@ final List<AdvertisingVector> kAdvertisingVectors = [
   ),
   AdvertisingVector(
     id: 'adv-busy-combo-invalid',
-    description: 'Server 违规组合 BUSY=1 且 PROVISIONABLE=1：Client 一律按不可配置处理',
+    description: 'Invalid BUSY and PROVISIONABLE combination must disable provisioning',
     advData: _adv(formatVersion: 0x01, modelCode: 0x01, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x03),
     expect: {
       'formatVersion': 1,
@@ -155,7 +157,7 @@ final List<AdvertisingVector> kAdvertisingVectors = [
   ),
   AdvertisingVector(
     id: 'adv-reserved-bits',
-    description: '保留位被置 1（flags=0xFE）：Server 违规，Client 忽略保留位',
+    description: 'Reserved flag bits set in 0xFE are ignored by the client',
     advData: _adv(formatVersion: 0x01, modelCode: 0x01, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0xFE),
     expect: {
       'formatVersion': 1,
@@ -169,7 +171,7 @@ final List<AdvertisingVector> kAdvertisingVectors = [
   ),
   AdvertisingVector(
     id: 'adv-not-provisionable',
-    description: 'flags=0：既不 BUSY 也不可配置（如产测模式），正常展示为不可配置',
+    description: 'flags=0 is neither busy nor provisionable and remains visible',
     advData: _adv(formatVersion: 0x01, modelCode: 0x01, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x00),
     expect: {
       'formatVersion': 1,
@@ -182,7 +184,7 @@ final List<AdvertisingVector> kAdvertisingVectors = [
   ),
   AdvertisingVector(
     id: 'adv-unsupported-format',
-    description: 'format_version=0x02：停止解释后续字段，仍可按 Service UUID 展示并连接',
+    description: 'Unsupported format 0x02 stops field parsing but allows service-based connection',
     advData: _adv(formatVersion: 0x02, modelCode: 0x01, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x02),
     expect: {
       'formatVersion': 2,
@@ -195,31 +197,31 @@ final List<AdvertisingVector> kAdvertisingVectors = [
 final List<NameVector> kNameVectors = [
   NameVector(
     id: 'name-baseline',
-    description: '协议 §4.2.3 示例逐字节：NE101-A1B2C3（12B）',
+    description: 'Exact protocol name example: NE101-A1B2C3, 12 bytes',
     scanResponse: _scanRsp('NE101-A1B2C3'),
     expect: {'name': 'NE101-A1B2C3', 'modelPrefix': 'NE101', 'macSuffix': 'A1B2C3'},
   ),
   NameVector(
     id: 'name-ek410',
-    description: 'EK410 广播名（ct_prov.c：EK410-<MAC6> 连字符形态）',
+    description: 'EK410 advertised name uses EK410-<MAC6>',
     scanResponse: _scanRsp('EK410-A1B2C3'),
     expect: {'name': 'EK410-A1B2C3', 'modelPrefix': 'EK410', 'macSuffix': 'A1B2C3'},
   ),
   NameVector(
     id: 'name-min-9',
-    description: '最短名称 9B：MODEL 2 位 + - + 6 位 MAC 后缀',
+    description: 'Minimum nine-byte name: two model characters, hyphen, six MAC digits',
     scanResponse: _scanRsp('NE-ABCDEF'),
     expect: {'name': 'NE-ABCDEF', 'modelPrefix': 'NE', 'macSuffix': 'ABCDEF'},
   ),
   NameVector(
     id: 'name-max-17',
-    description: '最长名称 17B：MODEL 10 位 + - + 6 位 MAC 后缀',
+    description: 'Maximum 17-byte name: ten model characters, hyphen, six MAC digits',
     scanResponse: _scanRsp('NE12345678-ABCDEF'),
     expect: {'name': 'NE12345678-ABCDEF', 'modelPrefix': 'NE12345678', 'macSuffix': 'ABCDEF'},
   ),
   NameVector(
     id: 'name-missing-scanrsp',
-    description: 'Scan Response 暂缺：按 model_code + mac_suffix 生成临时名，收到后再更新',
+    description: 'Missing scan response uses a derived name until an update arrives',
     scanResponse: null,
     expect: {
       'name': null,
@@ -229,7 +231,7 @@ final List<NameVector> kNameVectors = [
   ),
   NameVector(
     id: 'name-invalid-charset',
-    description: '名称含小写字母（仅允许 A-Z 0-9 -）：解析失败，回退临时名',
+    description: 'Lowercase name violates the character set and falls back to a derived name',
     scanResponse: _scanRsp('ne101-abc123'),
     expect: {'name': null, 'tempDisplayName': 'NE101-A1B2C3', 'source': 'derived', 'invalidCharset': true},
   ),
@@ -238,7 +240,7 @@ final List<NameVector> kNameVectors = [
 final List<MetaVector> kMetaVectors = [
   MetaVector(
     id: 'meta-baseline',
-    description: '§4.3 基线：protocol_version=1 + flags + 名称（与 Scan Response 一致）',
+    description: 'META baseline: protocol_version 1, flags, and scan-response-matching name',
     meta: _meta(flags: 0x02, name: 'NE101-A1B2C3'),
     expect: {
       'protocolVersion': 1,
@@ -250,7 +252,7 @@ final List<MetaVector> kMetaVectors = [
   ),
   MetaVector(
     id: 'meta-max-20',
-    description: '20B 上限边界：3 + 17B 名称，MTU 23 下一次 Read 可返回',
+    description: '20-byte META boundary: three header bytes and 17 name bytes fit MTU 23 read',
     meta: _meta(flags: 0x02, name: 'NE12345678-ABCDEF'),
     expect: {
       'protocolVersion': 1,
@@ -262,7 +264,7 @@ final List<MetaVector> kMetaVectors = [
   ),
   MetaVector(
     id: 'meta-name-mismatch',
-    description: 'META 名称与 Scan Response 不一致（§4.3 要求完全一致）：标记违规',
+    description: 'META name differing from scan response is marked as a protocol violation',
     meta: _meta(flags: 0x02, name: 'NE301-84C102'),
     expect: {
       'protocolVersion': 1,

@@ -1,6 +1,5 @@
-// M2-4 控制器链路测试：自检 → 扫描 → 候选 → 连接 → 读能力全链路；
-// 连接失败回候选列表；能力失败走协议错误；扫描超时空态与停源；
-// 候选生命周期随扫描任务。
+// Controller coverage spans self-check, discovery, connection, capabilities, recovery,
+// timeout cleanup, and candidate lifetimes scoped to each scan task.
 library;
 
 import 'dart:async';
@@ -36,7 +35,7 @@ ProvisioningController makeController(
   linkEvents: linkEvents ?? ((_) => const Stream<bool>.empty()),
   scanTimeout: scanTimeout,
   sweepInterval: sweepInterval,
-  // 旧用例语义是「自检过即进扫描」：零等待跳过倒计时。
+  // Zero countdown preserves the tests' immediate self-check-to-scan behavior.
   selfCheckHold: Duration.zero,
 );
 
@@ -94,7 +93,8 @@ void main() {
         () => controller.phase == SessionPhase.resultsAvailable,
         'candidate did not move phase',
       );
-      // 连续扫描（v6）：出候选不停源，行随 TTL 老去；源仅在超时/选择/清理时停。
+      // Continuous discovery keeps running after candidates arrive. Rows expire by TTL;
+      // only timeout, selection, or cleanup stops the source.
       expect(source.stopCount, 0);
       expect(controller.candidates, hasLength(1));
 
@@ -132,7 +132,8 @@ void main() {
     addTearDown(source.close);
 
     await controller.runSelfCheck();
-    // 相位事件异步投递：订阅挂上（源已启动）再喂候选，否则广播流丢弃。
+    // Phase events are async; wait for the source subscription before feeding
+    // candidates or the broadcast stream drops them.
     await until(() => source.startCount == 1, 'selfcheck did not start scan');
     source.emit(sampleCandidate());
     await until(
@@ -171,7 +172,8 @@ void main() {
     addTearDown(source.close);
 
     await controller.runSelfCheck();
-    // 相位事件异步投递：订阅挂上（源已启动）再喂候选，否则广播流丢弃。
+    // Phase events are async; wait for the source subscription before feeding
+    // candidates or the broadcast stream drops them.
     await until(() => source.startCount == 1, 'selfcheck did not start scan');
     source.emit(sampleCandidate());
     await until(
@@ -197,7 +199,8 @@ void main() {
     addTearDown(device.close);
 
     await controller.runSelfCheck();
-    // 相位事件异步投递：订阅挂上（源已启动）再喂候选，否则广播流丢弃。
+    // Phase events are async; wait for the source subscription before feeding
+    // candidates or the broadcast stream drops them.
     await until(() => source.startCount == 1, 'selfcheck did not start scan');
     source.emit(sampleCandidate());
     await until(
@@ -228,7 +231,7 @@ void main() {
     );
     await until(() => source.stopCount >= 1, 'scan source not stopped');
 
-    // 空态重扫：清理 → 新扫描循环。
+    // Rescanning from empty runs cleanup and starts a fresh scan cycle.
     await controller.rescan();
     expect(controller.phase, SessionPhase.scanning);
     await until(() => source.startCount == 2, 'rescan did not restart scan');
@@ -241,7 +244,8 @@ void main() {
     addTearDown(source.close);
 
     await controller.runSelfCheck();
-    // 相位事件异步投递：订阅挂上（源已启动）再喂候选，否则广播流丢弃。
+    // Phase events are async; wait for the source subscription before feeding
+    // candidates or the broadcast stream drops them.
     await until(() => source.startCount == 1, 'selfcheck did not start scan');
     source.emit(sampleCandidate());
     await until(
@@ -345,7 +349,7 @@ void main() {
     },
   );
 
-  // v6 连续扫描：候选 TTL 过期扫空后自动重开扫描窗口。
+  // Continuous discovery reopens scanning when candidate expiry empties results.
   test('swept-empty results auto-restart the scan window (v6)', () async {
     final source = FakeSource();
     final controller = makeController(
@@ -357,7 +361,7 @@ void main() {
 
     await controller.runSelfCheck();
     await until(() => source.startCount == 1, 'selfcheck did not start scan');
-    // 出生即超过 TTL 的候选：首个 sweep tick 即被淘汰。
+    // The candidate is already older than TTL and expires on the first sweep tick.
     source.emit(
       sampleCandidate(
         seen: DateTime.now().subtract(const Duration(seconds: 30)),
@@ -367,7 +371,7 @@ void main() {
       () => controller.phase == SessionPhase.resultsAvailable,
       'candidate did not move phase',
     );
-    expect(source.stopCount, 0); // 连续扫描：候选期源保持运行
+    expect(source.stopCount, 0); // Continuous discovery stays active while candidates are visible.
 
     await until(
       () => controller.phase == SessionPhase.scanning && source.startCount == 2,
@@ -376,7 +380,7 @@ void main() {
     expect(controller.candidates, isEmpty);
   });
 
-  // v6 连接页「重试连接」：同一候选原链路重放。
+  // Retry replays the original connection sequence for the same candidate.
   test(
     'retryConnect replays the connect chain on the same candidate',
     () async {
@@ -450,7 +454,8 @@ void main() {
         controller.stayOnSelfCheck();
         expect(controller.selfCheckCountdown, isNull);
         expect(controller.selfCheckHeld, isTrue);
-        // 停留后倒计时不点火：真实时钟等过 1s 窗口仍留在自检。
+        // Holding prevents the countdown from firing; remain on self-check beyond the
+        // one-second window.
         await Future<void>.delayed(const Duration(milliseconds: 1300));
         expect(controller.phase, SessionPhase.selfChecking);
 
@@ -466,7 +471,8 @@ void main() {
         discoverySource: source,
         establishPairing: (_) async {},
         connectChannel: (_, __) async => FakeCtDevice(),
-        // 亚秒 hold：inSeconds=0，首个 1s tick 即进入扫描。
+        // A subsecond hold has inSeconds zero; the first one-second tick starts
+        // scanning.
         selfCheckHold: const Duration(milliseconds: 300),
       );
       addTearDown(controller.dispose);
@@ -553,13 +559,14 @@ void main() {
         'candidate did not move phase',
       );
 
-      // 中途回访自检页点「重新检测」：报告刷新，相位与扫描状态不动。
+      // Rechecking from another phase refreshes the report without changing phase or
+      // scan state.
       final before = controller.environmentReport;
       await controller.runSelfCheck();
       expect(controller.phase, SessionPhase.resultsAvailable);
       expect(identical(controller.environmentReport, before), isFalse);
       expect(source.startCount, 1);
-      expect(source.stopCount, 0); // 连续扫描：出候选不停源
+      expect(source.stopCount, 0); // Candidates do not stop continuous discovery.
     });
 
     // Round-3 A2: a completed check must stamp selfCheckAt and always clear
@@ -589,7 +596,7 @@ void main() {
       'blocked selfcheck can be re-run after the environment is fixed (A3)',
       () async {
         final source = FakeSource();
-        // 双通道都关：只关蓝牙时 Wi-Fi 网卡仍会放行（canProceed 单通道即可）。
+        // Disable both BLE and WLAN; either one alone would allow canProceed.
         var ready = false;
         final probe = DesktopEnvironmentProbe(
           probeBle: () async => CtEnvironmentReport(
@@ -599,7 +606,7 @@ void main() {
           enumerateAdapters: () async => ready
               ? '[{"Name":"Wi-Fi","Status":"Up","PhysicalMediaType":"Native 802.11"}]'
               : null,
-          // M5 第三腿同样可切换：修复前无任何网卡端点（CT-Disc 不可用）。
+          // CT-Disc is also injectable: no interface endpoints exist before repair.
           nicEnumerator: ({bool includeVirtual = false}) async => ready
               ? [
                   NicEndpoint(
@@ -619,7 +626,7 @@ void main() {
         expect(controller.phase, SessionPhase.selfChecking);
         expect(source.startCount, 0);
 
-        // 修复环境后重新检测：同一次运行内即可放行（不再需要重启应用）。
+        // After environment repair, rechecking can proceed without restarting the app.
         ready = true;
         await controller.runSelfCheck();
         expect(controller.phase, SessionPhase.scanning);
@@ -707,7 +714,7 @@ void main() {
           containsAll(['wifi', 'mqtt']),
         );
         expect(controller.deliveryResult!.apply, 'reconnect');
-        // v6: 成功下发即记回执（历史页数据源）。
+        // Successful delivery immediately records a receipt for history.
         expect(controller.sessionHistory, hasLength(1));
         expect(controller.sessionHistory.single.deviceName, 'NE101-AABBCC');
         expect(controller.sessionHistory.single.model, 'NE101');

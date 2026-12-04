@@ -1,18 +1,18 @@
-/// JSON 信封层（§6）：请求/响应/事件的解码与编码。
-/// 解码执行 §6 的全部约束：UTF-8 无 BOM、顶层必须为 object、
-/// 整数不得用浮点表达、单一值后不得有多余内容。
+/// JSON request/response/event envelope codec. Enforces UTF-8 without BOM, an object
+/// root, integer syntax without floating-point values, and no trailing content.
 library;
 
 import 'dart:convert' show jsonDecode, jsonEncode, utf8;
 
 import 'ops.dart';
 
-/// 信封公共基类：请求、响应或事件。
+/// Common base for request, response, and event envelopes.
 sealed class ProvEnvelope {
   const ProvEnvelope();
 }
 
-/// 请求信封 {id, op, data}。未知 op 保留原文、枚举映射为 null。
+/// Request {id, op, data}; unknown operations retain their wire name with a null enum
+/// mapping.
 final class ProvRequest extends ProvEnvelope {
   const ProvRequest(
       {required this.id, required this.opName, required this.data});
@@ -21,23 +21,23 @@ final class ProvRequest extends ProvEnvelope {
   final String opName;
   final Map<String, Object?> data;
 
-  /// 已知 op 的枚举映射；未知 op（如设备未收录的新操作）为 null。
+  /// Known operation enum, or null for an unknown/new operation.
   ProvOp? get op => provOpFromWire(opName);
 }
 
-/// 失败响应携带的错误 {code, message}。
+/// Failed-response error object {code, message}.
 final class ProvError {
   const ProvError({required this.codeName, required this.message});
 
-  /// 错误码原文（§12 九个之一；未知原文原样保留）。
+  /// Raw protocol error code; unknown values pass through unchanged.
   final String codeName;
   final String message;
 
-  /// 已知错误码的枚举映射；未知错误码为 null。
+  /// Known error enum, or null for an unknown code.
   ProvErrorCode? get code => provErrorCodeFromWire(codeName);
 }
 
-/// 响应信封 {id, op, ok, data|error}，op 恒以 `.result` 结尾。
+/// Response {id, op, ok, data|error}; op always ends in .result.
 final class ProvResponse extends ProvEnvelope {
   const ProvResponse({
     required this.id,
@@ -54,7 +54,7 @@ final class ProvResponse extends ProvEnvelope {
   final ProvError? error;
 }
 
-/// 异步事件信封 {seq, event, data}（v2.0 仅 protocol.error 一种事件）。
+/// Async event {seq, event, data}; v2.0 defines only protocol.error.
 final class ProvEvent extends ProvEnvelope {
   const ProvEvent({required this.seq, required this.event, required this.data});
 
@@ -63,9 +63,9 @@ final class ProvEvent extends ProvEnvelope {
   final Map<String, Object?> data;
 }
 
-/// 信封解码失败。reason 为跨端稳定标识符，与黄金向量一致：
+/// Envelope decoding failure. reason is stable across endpoints and golden vectors:
 /// bom / not_object / float_int / trailing_garbage / malformed /
-/// invalid_utf8 / invalid_shape。
+/// invalid_utf8 / invalid_shape.
 final class ProvEnvelopeException implements Exception {
   const ProvEnvelopeException(this.reason);
 
@@ -75,10 +75,10 @@ final class ProvEnvelopeException implements Exception {
   String toString() => 'ProvEnvelopeException: $reason';
 }
 
-/// 解码一个完整逻辑包的负载字节（UTF-8 JSON 信封）。
+/// Decodes one logical packet payload as a UTF-8 JSON envelope.
 ProvEnvelope decodeEnvelope(List<int> wireBytes) {
-  // BOM 必须显式拒绝：dart:convert 的 utf8.decode 会按 WHATWG 规则
-  // 静默剥掉前导 BOM，故先在字节层拦截，不得依赖解码后的文本判断。
+  // Reject BOM at the byte layer: dart:convert utf8.decode silently strips a leading
+  // BOM under WHATWG rules, so decoded text cannot detect it.
   if (wireBytes.length >= 3 &&
       wireBytes[0] == 0xEF &&
       wireBytes[1] == 0xBB &&
@@ -94,7 +94,7 @@ ProvEnvelope decodeEnvelope(List<int> wireBytes) {
 
   final start = _firstNonWhitespace(text);
   if (start < 0 || text[start] != '{') {
-    // 顶层不是 object（数组、字符串、数字、字面量均属此类）。
+    // The root is not an object: array, string, number, or literal.
     throw const ProvEnvelopeException('not_object');
   }
   final end = _scanObjectEnd(text, start);
@@ -119,7 +119,8 @@ ProvEnvelope decodeEnvelope(List<int> wireBytes) {
 }
 
 ProvEnvelope _decodeMap(Map<String, Object?> map) {
-  // 整数不得用浮点表达（§6）：先于形状检查，给出更精确的理由。
+  // Reject floating-point representations of integers before shape checks for a precise
+  // reason.
   for (final key in const ['id', 'seq']) {
     final v = map[key];
     if (v is num && v is! int) {
@@ -192,7 +193,7 @@ ProvResponse _decodeResponse(Map<String, Object?> map, int id, String op) {
   );
 }
 
-/// 第一个非空白字符下标；全空白返回 -1。
+/// Index of the first non-whitespace character, or -1 for whitespace only.
 int _firstNonWhitespace(String s) {
   for (var i = 0; i < s.length; i++) {
     if (s[i].trim().isNotEmpty) return i;
@@ -200,8 +201,9 @@ int _firstNonWhitespace(String s) {
   return -1;
 }
 
-/// 从对象开括号起扫描其闭括号后一位的下标；中途字符串外的括号失配
-/// 或扫描到末尾仍未闭合返回 -1。字符串内的括号与转义不影响配对。
+/// Scans from an opening brace to one past its matching close. Returns -1 for
+/// mismatched or unclosed brackets outside strings; escapes and quoted brackets do not
+/// affect nesting.
 int _scanObjectEnd(String s, int start) {
   var depth = 0;
   var inString = false;
@@ -231,7 +233,7 @@ int _scanObjectEnd(String s, int start) {
   return -1;
 }
 
-/// 编码请求信封，输出与协议示例一致的紧凑 JSON（键序 id、op、data）。
+/// Encodes compact request JSON in protocol key order: id, op, data.
 String encodeRequest({
   required int id,
   required String op,
@@ -239,8 +241,8 @@ String encodeRequest({
 }) =>
     jsonEncode({'id': id, 'op': op, 'data': data});
 
-/// 编码响应信封。ok 为 true 携带 data（省略按空对象），
-/// ok 为 false 必须携带 [error]，二者不得同时出现。
+/// Encodes responses: ok true includes data, defaulting to an empty object; ok false
+/// requires [error]. Never emit both data and error.
 String encodeResponse({
   required int id,
   required String op,
@@ -267,7 +269,7 @@ String encodeResponse({
   });
 }
 
-/// 编码事件信封（键序 seq、event、data）。
+/// Encodes events in key order: seq, event, data.
 String encodeEvent({
   required int seq,
   required String event,

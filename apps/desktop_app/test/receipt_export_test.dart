@@ -11,6 +11,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:desktop_app/l10n/app_localizations.dart';
 import 'package:desktop_app/provisioning/provisioning_controller.dart';
 import 'package:desktop_app/services/receipt_export.dart';
+import 'package:desktop_app/l10n/app_localizations_zh.dart';
+
+final _zh = AppLocalizationsZh();
 
 SessionReceipt receipt({
   String deviceName = 'NE101-AABBCC',
@@ -36,12 +39,12 @@ void main() {
 
   test('formatReceiptText carries identity, sections and full stamp', () {
     final text = formatReceiptText(receipt(), l);
-    expect(text, contains('配置回执'));
-    expect(text, contains('设备名称: NE101-AABBCC'));
-    expect(text, contains('序列号: NL24Q4001234'));
-    expect(text, contains('型号: NE101'));
-    expect(text, contains('已写入模块: wifi, mqtt'));
-    expect(text, contains('完成时间: 2026-11-05 14:23:05'));
+    expect(text, contains(_zh.exportReceiptTitle));
+    expect(text, contains('${_zh.resultDeviceLabel}: NE101-AABBCC'));
+    expect(text, contains('${_zh.resultSerialLabel}: NL24Q4001234'));
+    expect(text, contains('${_zh.resultModelLabel}: NE101'));
+    expect(text, contains('${_zh.exportSectionsLabel}: wifi, mqtt'));
+    expect(text, contains('${_zh.resultAppliedAtLabel}: 2026-11-05 14:23:05'));
   });
 
   test('formatHistoryText lists newest first and falls back to serial', () {
@@ -51,16 +54,16 @@ void main() {
       appliedAt: DateTime(2026, 11, 5, 11, 0, 0),
     );
     final text = formatHistoryText([older, newer], l);
-    expect(text, contains('本次运行记录'));
+    expect(text, contains(_zh.histRunScope));
     // Newer receipt first (history order), empty name falls to serial.
     expect(text.indexOf('11:00:00') < text.indexOf('10:00:00'), isTrue);
-    expect(text, contains('设备名称: NL24Q4001234'));
+    expect(text, contains('${_zh.resultDeviceLabel}: NL24Q4001234'));
   });
 
   test('formatHistoryText renders the empty marker with no receipts', () {
     final text = formatHistoryText(const [], l);
-    expect(text, contains('本次运行记录'));
-    expect(text, contains('暂无记录'));
+    expect(text, contains(_zh.histRunScope));
+    expect(text, contains(_zh.histEmpty));
   });
 
   test('exportTextFile returns false without a platform channel', () async {

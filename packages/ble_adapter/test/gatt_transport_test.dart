@@ -5,21 +5,21 @@ import 'package:ct_prov_core/ct_prov_core.dart';
 import 'package:test/test.dart';
 import 'package:test_vectors/test_vectors.dart' as tv;
 
-/// GATT 传输层测试：分片泵、请求关联、事件分发与错误面。
-/// 用内存假通道做环回：写入被记录，指示帧由测试注入。
+/// Transport tests cover fragmentation, correlation, events, and failures with a
+/// recording in-memory channel and injected indications.
 void main() {
-  /// 按协议文档示例构造 device.info.get 请求。
+  /// Builds device.info.get from the protocol example.
   ProvRequest deviceInfoRequest() => const ProvRequest(
         id: 1,
         opName: 'device.info.get',
         data: <String, Object?>{},
       );
 
-  /// 取向量 JSON 原文。
+  /// Returns the original vector JSON.
   String jsonOf(String id) =>
       tv.kEnvelopeVectors.firstWhere((v) => v.id == id).jsonText;
 
-  /// 把 JSON 原文按 MTU 切成指示帧序列（模拟设备侧发送）。
+  /// Slices JSON into indication frames at the supplied MTU, simulating the device.
   List<List<int>> framesOf(
     String jsonText, {
     int mtu = 23,
@@ -32,7 +32,7 @@ void main() {
         jsonText: jsonText,
       );
 
-  test('发送请求：写出帧与切片器输出逐字节一致，message_id 递增', () async {
+  test('request frames match slicer bytes and message IDs increment', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     final first = transport.sendRequest(deviceInfoRequest());
@@ -52,7 +52,8 @@ void main() {
     );
     await second;
 
-    // 信封文本与协议示例逐字节一致（黄金锚点），再按切片器比对写出帧。
+    // Check exact protocol example bytes first, then compare written frames with slicer
+    // output.
     expect(
       encodeRequest(id: 1, op: 'device.info.get', data: {}),
       jsonOf('env-req-device-info'),
@@ -73,12 +74,12 @@ void main() {
         data: {},
       ),
     );
-    expect(req1, hasLength(3), reason: '41B 请求在 MTU 23 下切 3 片');
-    expect(req2, hasLength(4), reason: '56B 请求切 4 片');
-    expect(channel.writes, [...req1, ...req2], reason: '写出帧与切片器输出逐字节一致');
+    expect(req1, hasLength(3), reason: '41-byte request uses three frames at MTU 23');
+    expect(req2, hasLength(4), reason: '56-byte request uses four frames');
+    expect(channel.writes, [...req1, ...req2], reason: 'written frames match slicer output byte for byte');
   });
 
-  test('close 中止在途请求：无未处理错误，后续发送直接拒绝', () async {
+  test('close cancels pending requests without unhandled errors and rejects sends', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     final future = transport.sendRequest(deviceInfoRequest());
@@ -98,7 +99,7 @@ void main() {
     expect(channel.writes.length, writesAfterClose);
   });
 
-  test('多片响应：重组后按信封 id 关联完成请求', () async {
+  test('fragmented response reassembles and correlates by envelope ID', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     final future = transport.sendRequest(deviceInfoRequest());
@@ -111,16 +112,16 @@ void main() {
     expect((resp.data!['model'] as String), 'NE101');
   });
 
-  test('无法关联的响应 id：必须忽略且不干扰在途请求', () async {
+  test('uncorrelated responses are ignored without disturbing pending requests', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     final future = transport.sendRequest(deviceInfoRequest());
     channel.respond(
       framesOf(jsonOf('env-unmatched-response-id'), messageId: 2),
     );
-    // 给事件循环一个节拍，确认未完成也未抛错
+    // Allow one event-loop turn; the pending request must neither finish nor fail.
     await Future<void>.delayed(Duration.zero);
-    expect(transport.ignoredResponses, 1, reason: '未知 id 计入忽略');
+    expect(transport.ignoredResponses, 1, reason: 'unknown ID counts as ignored');
     channel.respond(
       framesOf(jsonOf('env-resp-device-info-ne101'), messageId: 3),
     );
@@ -128,7 +129,7 @@ void main() {
     expect(resp.id, 1);
   });
 
-  test('protocol.error 事件：走事件流，不触碰请求关联', () async {
+  test('protocol.error uses the event stream without request correlation', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     final events = <ProvEvent>[];
@@ -147,7 +148,7 @@ void main() {
     await future;
   });
 
-  test('分片违规：报错误流，请求保持挂起', () async {
+  test('fragment violations emit errors while requests remain pending', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     final errors = <String>[];
@@ -160,14 +161,14 @@ void main() {
       ...bad.skip(2),
     ]);
     await Future<void>.delayed(Duration.zero);
-    expect(errors, contains('bad_magic'), reason: '坏 magic 必须上报');
+    expect(errors, contains('bad_magic'), reason: 'invalid magic must be reported');
     channel.respond(
       framesOf(jsonOf('env-resp-device-info-ne101'), messageId: 8),
     );
     await future;
   });
 
-  test('信封解码失败：报 envelope: 前缀错误，请求保持挂起', () async {
+  test('envelope failure emits a prefixed error while the request stays pending', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     final errors = <String>[];
@@ -182,7 +183,7 @@ void main() {
     await future;
   });
 
-  test('超时：无响应抛 TimeoutException 并清理挂起表', () async {
+  test('response timeout throws TimeoutException and clears pending requests', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     await expectLater(
@@ -192,7 +193,7 @@ void main() {
       ),
       throwsA(isA<TimeoutException>()),
     );
-    // 同一 id 可立即重发（挂起表已清理）
+    // The pending table is clean, so the same ID can be resent immediately.
     final retry = transport.sendRequest(deviceInfoRequest());
     channel.respond(
       framesOf(jsonOf('env-resp-device-info-ne101'), messageId: 11),
@@ -200,7 +201,7 @@ void main() {
     await retry;
   });
 
-  test('写入失败：清理挂起表，后续可重发同一 id', () async {
+  test('write failure clears the pending ID so it can be retried', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     final writeError = StateError('link dropped');
@@ -220,14 +221,14 @@ void main() {
     expect(response.id, 1);
   });
 
-  test('在途 id 重复发送：直接拒绝', () async {
+  test('duplicate pending request ID is rejected', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     final first = transport.sendRequest(deviceInfoRequest());
     expect(
       () => transport.sendRequest(deviceInfoRequest()),
       throwsArgumentError,
-      reason: '同 id 在途时不得重复发送',
+      reason: 'the same pending ID must not be sent twice',
     );
     channel.respond(
       framesOf(jsonOf('env-resp-device-info-ne101'), messageId: 12),
@@ -235,7 +236,7 @@ void main() {
     await first;
   });
 
-  test('MTU 协商：切换后按新 MTU 切片并重建重组器', () async {
+  test('MTU negotiation changes slicing and rebuilds the reassembler', () async {
     final channel = FakeChannel();
     final transport = CtProvGattTransport(channel)..start();
     channel.negotiateMtu(61);
@@ -247,8 +248,9 @@ void main() {
         data: {},
       ),
     );
-    // MTU 61：payload_max=53，56B 请求切 2 片（53+3），帧总长 5+53=58 ≤ MTU-3；
-    // 829B 能力响应仍需 16 片，重组不受切片变大的影响。
+    // MTU 61 gives payload_max 53: a 56-byte request uses two frames (53+3), each
+    // within MTU-3. The 829-byte capability response still reassembles across 16
+    // frames.
     final respFrames = framesOf(
       jsonOf('env-resp-capabilities-ne301'),
       mtu: 61,
@@ -257,9 +259,9 @@ void main() {
     expect(
       respFrames,
       hasLength(16),
-      reason: '829B 响应在 payload_max 53 下切 16 片',
+      reason: '829-byte response uses 16 frames with payload_max 53',
     );
-    expect(respFrames.first.length, 58, reason: '首帧 5+53=58 不超 MTU-3');
+    expect(respFrames.first.length, 58, reason: 'first frame is 5+53=58 within MTU-3');
     channel.respond(respFrames);
     await future;
     final expectedFrames = slicePacket(
@@ -272,12 +274,12 @@ void main() {
         data: {},
       ),
     );
-    expect(channel.writes, expectedFrames, reason: '请求帧与切片器在 MTU 61 下逐字节一致');
-    expect(channel.writes.first.length, 58, reason: '请求首帧 5+53');
+    expect(channel.writes, expectedFrames, reason: 'request frames match MTU 61 slicer output byte for byte');
+    expect(channel.writes.first.length, 58, reason: 'first request frame is 5+53 bytes');
   });
 }
 
-/// 内存假通道：记录 C2D 写入，d2cFrames 由 respond() 注入。
+/// In-memory channel recording C2D writes; respond() injects d2cFrames.
 class FakeChannel implements CtGattChannel {
   final List<List<int>> writes = [];
   final _d2c = StreamController<List<int>>.broadcast();
@@ -301,14 +303,14 @@ class FakeChannel implements CtGattChannel {
     writes.add(List<int>.of(frame));
   }
 
-  /// 注入一串指示帧（模拟设备侧 D2C）。
+  /// Injects device-to-client indication frames.
   void respond(Iterable<List<int>> frames) {
     for (final f in frames) {
       _d2c.add(f);
     }
   }
 
-  /// 触发 MTU 协商结果。
+  /// Emits an MTU negotiation result.
   void negotiateMtu(int value) {
     _mtu = value;
     _mtuChanges.add(value);

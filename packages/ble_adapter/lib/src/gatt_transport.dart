@@ -1,6 +1,6 @@
-/// CT-Prov GATT 传输层：把信封请求/事件接到分片泵上。
-/// 发送侧：信封编码 → 切片 → 逐帧写 C2D；接收侧：D2C 帧 → 重组 →
-/// 信封解码 → 按响应 id 关联在途请求，事件走独立流（§5、§6）。
+/// Connects envelope requests/events to a fragment pump. Encode, slice, and write C2D
+/// sequentially; reassemble D2C, decode envelopes, correlate response IDs, and publish
+/// events separately.
 library;
 
 import 'dart:async';
@@ -9,7 +9,7 @@ import 'package:ct_prov_core/ct_prov_core.dart';
 
 import 'gatt_channel.dart';
 
-/// 默认请求超时：设备端最慢路径为扫描 + 写入，10 秒足够宽。
+/// Default request timeout; ten seconds allows the slow scan/write device paths.
 const Duration kDefaultRequestTimeout = Duration(seconds: 10);
 
 final class CtProvGattTransport implements ProvTransport {
@@ -27,20 +27,20 @@ final class CtProvGattTransport implements ProvTransport {
   int _ignoredResponses = 0;
   bool _closed = false;
 
-  /// 设备主动事件（v2.0 仅 protocol.error）。
+  /// Device-initiated events; protocol v2.0 defines only protocol.error.
   Stream<ProvEvent> get events => _events.stream;
 
-  /// 分片拒绝理由（黄金向量 token）、envelope: 前缀的信封解码失败，
-  /// 以及 mtu_changed（MTU 变化重建重组器时丢弃未完成缓冲）。
+  /// Fragment rejection tokens, envelope-prefixed decode failures, and mtu_changed when
+  /// MTU reconstruction discards an unfinished buffer.
   Stream<String> get frameErrors => _frameErrors.stream;
 
-  /// 无法关联到在途请求的响应计数（§6.4 要求忽略）。
+  /// Responses with no matching pending request; the protocol requires ignoring them.
   int get ignoredResponses => _ignoredResponses;
 
-  /// 当前 MTU（来自通道）。
+  /// Current MTU from the channel.
   int get mtu => _channel.mtu;
 
-  /// 开始泵送。在 D2C 订阅建立后调用一次。
+  /// Starts the pump once D2C subscription is established.
   void start() {
     if (_d2cSub != null) return;
     _d2cSub = _channel.d2cFrames.listen(_onFrame);
@@ -52,7 +52,7 @@ final class CtProvGattTransport implements ProvTransport {
     });
   }
 
-  /// 停止泵送并释放流资源。
+  /// Stops pumping and releases stream resources.
   @override
   Future<void> close() async {
     _closed = true;
@@ -79,8 +79,8 @@ final class CtProvGattTransport implements ProvTransport {
     _pending.clear();
   }
 
-  /// 发送请求并等待同 id 响应。帧按序写出；响应经重组与信封解码后
-  /// 按信封 id 关联。同 id 在途时重复发送直接抛 ArgumentError。
+  /// Sends ordered frames and awaits a reassembled response with the same envelope ID.
+  /// Duplicate pending IDs throw ArgumentError.
   @override
   Future<ProvResponse> sendRequest(
     ProvRequest request, {
@@ -114,8 +114,8 @@ final class CtProvGattTransport implements ProvTransport {
       }
       return await completer.future.timeout(timeout);
     } finally {
-      // 写入失败会发生在等待 timeout 之前（例如 Windows 已移除设备）。
-      // 无论写入、超时还是正常响应，都不能把 id 留在在途表中。
+      // A write can fail before timeout, for example after Windows removes the device.
+      // Always remove pending IDs after writes, timeout, or normal response.
       if (identical(_pending[request.id], completer)) {
         _pending.remove(request.id);
       }
@@ -145,7 +145,7 @@ final class CtProvGattTransport implements ProvTransport {
       case ProvResponse response:
         final completer = _pending.remove(response.id);
         if (completer == null || completer.isCompleted) {
-          // §6.4：无法关联的响应必须忽略。
+          // Ignore responses that cannot be correlated to a pending request.
           _ignoredResponses++;
         } else {
           completer.complete(response);
@@ -153,7 +153,7 @@ final class CtProvGattTransport implements ProvTransport {
       case ProvEvent event:
         _events.add(event);
       case ProvRequest():
-        // D2C 方向不该出现请求信封，计入忽略并在错误流留痕。
+        // Requests are invalid on D2C; count as ignored and emit a diagnostic.
         _ignoredResponses++;
         _frameErrors.add('envelope:unexpected_request');
     }

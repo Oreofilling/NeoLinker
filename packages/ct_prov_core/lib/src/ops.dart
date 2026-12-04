@@ -1,7 +1,7 @@
-/// 协议操作与错误码（v2.0 全集，随信封层使用的枚举与反查助手）。
+/// Protocol v2.0 operation and error enums with wire-name lookups.
 library;
 
-/// 协议操作（v2.0 全集：6 个）。
+/// All six v2.0 operations.
 enum ProvOp {
   deviceInfoGet('device.info.get'),
   communicationCapabilitiesGet('communication.capabilities.get'),
@@ -14,7 +14,8 @@ enum ProvOp {
   final String wireName;
 }
 
-/// 按 op 名反查枚举；未知 op 返回 null（信封解码对未知 op 保持可解析）。
+/// Looks up an operation by wire name; unknown operations return null and remain
+/// decodable.
 ProvOp? provOpFromWire(String opName) {
   for (final op in ProvOp.values) {
     if (op.wireName == opName) return op;
@@ -22,7 +23,7 @@ ProvOp? provOpFromWire(String opName) {
   return null;
 }
 
-/// 错误码（v2.0 全集：9 个，只覆盖校验与存储，无运行时联网错误）。
+/// All nine v2.0 error codes cover validation/storage, not runtime networking failures.
 enum ProvErrorCode {
   invalidMessage('INVALID_MESSAGE'),
   unsupportedVersion('UNSUPPORTED_VERSION'),
@@ -38,7 +39,7 @@ enum ProvErrorCode {
   final String wireName;
 }
 
-/// 按错误码原文反查枚举；未知错误码返回 null。
+/// Looks up a raw error code, returning null for unknown values.
 ProvErrorCode? provErrorCodeFromWire(String codeName) {
   for (final code in ProvErrorCode.values) {
     if (code.wireName == codeName) return code;
@@ -46,5 +47,5 @@ ProvErrorCode? provErrorCodeFromWire(String codeName) {
   return null;
 }
 
-/// 设备返回的 apply 提示（仅展示，不据此轮询）。
+/// Device apply hint for display only; do not poll based on it.
 enum ApplyHint { immediate, reconnect, reboot }

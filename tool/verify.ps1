@@ -1,20 +1,13 @@
-# NeoLinker unattended verification loop (v7d+ automation tier).
+# Windows verification: package checks, app integration tests, and an
+# optional physical-device probe and signed MSIX package.
+# Reports and transcripts live outside the source tree under TEMP.
 #
-# Chains everything the box can run without a human:
-#   pub get -> plugin junction repair -> gen-l10n -> analyze x4 ->
-#   widget tests x4 -> E2E on the real exe -> real-device probe.
-#
-# The real-device step runs a detect pass first: if no CT-Prov device is
-# advertising it is recorded as SKIP (press the device config key, rerun
-# to include the loop). Every run appends a dated gate record to
-# docs\gate-records - the M6 "gate records archived in repo" deliverable.
-#
-# Usage (PowerShell on the build box):
+# Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tool\verify.ps1
-#   powershell ... -File tool\verify.ps1 -SkipDevice     # no BLE at all
-#   powershell ... -File tool\verify.ps1 -Cycles 5 -KillAt editing
-#
-# Pure ASCII on purpose: PS 5.1 reads BOM-less UTF-8 scripts as ANSI/GBK.
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tool\verify.ps1 -SkipDevice
+# Set NEOLINK_SIGNING_DIRECTORY for optional packaging. That directory must
+# contain neolink.pfx and cert-password.txt; signing files stay outside Git.
+# Keep this script ASCII for Windows PowerShell 5.1.
 
 param(
   [switch]$SkipDevice,
@@ -25,13 +18,16 @@ param(
 $repo = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $repo 'apps\desktop_app'
 $started = Get-Date
+$runTag = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+$reportDir = Join-Path ([IO.Path]::GetTempPath()) "neolinker-verification\$runTag"
+New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
 $results = New-Object System.Collections.Generic.List[object]
 $script:failed = $false
 $script:detectOut = ''
 
 # Detached runs (WMI/scheduled task launch) may lose their stdout pipe;
 # the transcript is the record that survives any launch weirdness.
-$transcript = Join-Path $env:TEMP 'neolinker-verify.log'
+$transcript = Join-Path $reportDir 'transcript.log'
 Start-Transcript -Path $transcript -Append | Out-Null
 
 function Invoke-Step {
@@ -41,6 +37,7 @@ function Invoke-Step {
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $detail = ''
   try {
+    $global:LASTEXITCODE = 0
     $out = & $Body 2>&1 | Out-String
     $tail = ($out -split "`r?`n" | Where-Object { $_ -ne '' } |
       Select-Object -Last 2) -join ' | '
@@ -61,44 +58,32 @@ function Invoke-Step {
   Write-Host "[$state] $Name ($([math]::Round($sw.Elapsed.TotalSeconds))s)"
 }
 
-Set-Location $app
-
-Invoke-Step 'pub get' { flutter pub get }
-
-Invoke-Step 'plugin junctions' {
-  $links = "$app\windows\flutter\ephemeral\.plugin_symlinks"
-  $cache = "$env:LOCALAPPDATA\Pub\Cache\hosted\pub.dev"
-  $plugins = @(
-    'universal_ble|universal_ble-3.1.2',
-    'file_selector_windows|file_selector_windows-0.9.3+6',
-    'flutter_zxing|flutter_zxing-1.9.1',
-    'camera_windows|camera_windows-0.3.0+1'
-  )
-  foreach ($p in $plugins) {
-    $n, $v = $p.Split('|')
-    cmd /c rmdir "$links\$n" 2>$null
-    cmd /c mklink /J "$links\$n" "$cache\$v" | Out-Null
-  }
-  if (Test-Path "$links\universal_ble\pubspec.yaml") {
-    $global:LASTEXITCODE = 0
-  } else {
-    Write-Output 'universal_ble junction broken'
-    $global:LASTEXITCODE = 1
-  }
+Invoke-Step 'repository hygiene' {
+  Set-Location $repo
+  python3 tool/repository.py check
 }
 
-Invoke-Step 'gen-l10n' { flutter gen-l10n }
-
-Invoke-Step 'analyze neolinker_ui' { Set-Location "$repo\packages\neolinker_ui"; dart analyze }
-Invoke-Step 'analyze ble_universal' { Set-Location "$repo\packages\ble_universal"; dart analyze }
-Invoke-Step 'analyze provisioning_session' { Set-Location "$repo\packages\provisioning_session"; dart analyze }
-Invoke-Step 'analyze desktop_app' { Set-Location $app; dart analyze }
-
-Invoke-Step 'test neolinker_ui' { Set-Location "$repo\packages\neolinker_ui"; flutter test }
-# flutter test, NOT dart test: the VM platform has no dart:ui.
-Invoke-Step 'test ble_universal' { Set-Location "$repo\packages\ble_universal"; flutter test }
-Invoke-Step 'test provisioning_session' { Set-Location "$repo\packages\provisioning_session"; flutter test }
-Invoke-Step 'test desktop_app' { Set-Location $app; flutter test }
+$projects = @((Get-ChildItem "$repo\packages" -Directory).FullName)
+$projects += Join-Path $repo 'packages\ble_universal\example'
+$projects += $app
+foreach ($project in $projects) {
+  $projectPath = $project
+  Invoke-Step "pub get $projectPath" {
+    Set-Location $projectPath
+    flutter pub get
+  }
+  if (Test-Path "$projectPath\l10n.yaml") {
+    Invoke-Step 'gen-l10n' { Set-Location $projectPath; flutter gen-l10n }
+  }
+  Invoke-Step "analyze $projectPath" {
+    Set-Location $projectPath
+    flutter analyze
+  }
+  Invoke-Step "test $projectPath" {
+    Set-Location $projectPath
+    flutter test
+  }
+}
 
 Invoke-Step 'E2E real exe' {
   Set-Location $app
@@ -135,8 +120,8 @@ if ($SkipDevice) {
 }
 
 # ---- msix installer (SKIP when the signing material is absent) ----
-$signDir = 'F:\work\neolink-signing'
-if (Test-Path "$signDir\neolink.pfx") {
+$signDir = $env:NEOLINK_SIGNING_DIRECTORY
+if ($signDir -and (Test-Path "$signDir\neolink.pfx")) {
   Invoke-Step 'release build' {
     Set-Location $app
     flutter build windows --release --no-tree-shake-icons
@@ -153,15 +138,13 @@ if (Test-Path "$signDir\neolink.pfx") {
 } else {
   [void]$results.Add([pscustomobject]@{
     Step = 'msix package'; State = 'SKIP'; Seconds = 0
-    Detail = 'no signing cert at F:\work\neolink-signing'
+    Detail = 'NEOLINK_SIGNING_DIRECTORY unset or missing neolink.pfx'
   })
 }
 
 # ---- gate record ----
 $head = git -C $repo log --oneline -1
-$dir = Join-Path $repo 'docs\gate-records'
-New-Item -ItemType Directory -Force -Path $dir | Out-Null
-$file = Join-Path $dir ("verify-{0}.md" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$file = Join-Path $reportDir 'report.md'
 $lines = @()
 $lines += "# Gate record - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 $lines += ""

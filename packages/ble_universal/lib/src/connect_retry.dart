@@ -1,29 +1,26 @@
-/// 连接后步骤失败的整轮重试工具。
+/// Retries the complete connection sequence after setup failures.
 ///
-/// Windows 端 universal_ble 在连接成功瞬间一次性缓存整个 GATT 表
-/// （GetGattServicesAsync + GetCharacteristicsAsync 各跑一遍即存档），
-/// 缓存坏掉（空表/陈旧句柄）后，后续任何基于它的 GATT 操作
-/// （枚举校验、读、订阅）都会挂起或报 Unreachable；重新调用
-/// discoverServices 只会读到同一份缓存快照，唯一可靠的修复是
-/// 断开重连让插件重建缓存。本工具把「尝试 → 失败由调用方回滚断开
-/// → 停顿 → 全新重试」的循环收敛在此。
+/// On Windows, universal_ble caches services and characteristics once at connection.
+/// Empty tables or stale handles make later GATT operations hang or report Unreachable;
+/// rediscovery reads the same cache. Disconnect and reconnect to rebuild it. This
+/// helper runs attempt, caller rollback, pause, and fresh retry.
 library;
 
 import 'dart:async';
 
-/// 默认整轮次数：首连 + 2 次重试（真机缓存竞态通常第 2 轮即恢复）。
+/// Default attempt count: initial connection plus two retries.
 const int kConnectRetryAttempts = 3;
 
-/// 默认重试前停顿：给外设留出重新广播、系统留出释放链路的时间。
+/// Pause before retry so the peripheral can advertise again and the OS can release the
+/// link.
 const Duration kConnectRetryPause = Duration(milliseconds: 800);
 
-/// 执行 [attempt]；失败且还有剩余次数时，等待 [pause] 后整轮重试。
-/// 次数耗尽抛出最后一个错误。
+/// Runs [attempt], waits [pause] after retryable failures, and throws the last error
+/// when attempts are exhausted.
 ///
-/// [retryOn] 判定某次错误是否值得重试，默认全部重试（枚举/读/订阅
-/// 的 WinRT 竞态都属于「重连可解」类）；传入谓词可排除确定性失败
-/// （如参数错误）。[attempt] 自身负责失败时回滚（断开连接），
-/// 本函数不感知连接语义。
+/// [retryOn] defaults to retrying all errors; callers can exclude deterministic
+/// failures such as invalid arguments. [attempt] must roll back failed connections
+/// itself; this helper has no connection semantics.
 Future<T> runWithConnectRetry<T>(
   Future<T> Function() attempt, {
   int maxAttempts = kConnectRetryAttempts,

@@ -1,9 +1,14 @@
-# ct_prov_poc
+# CT-Prov hardware diagnostic app
 
-CT-Prov/1 真机 PoC（F1 第 4 步）：扫描 → 连接（§3 序列）→ `device.info.get`
-→ `session.close`，逐步日志。适配器实现见上级包 `ble_universal`。
+A small Flutter app for inspecting BLE readiness, raw advertisements, and
+CT-Prov connection steps. It scans for a device, performs system pairing
+and GATT setup, reads `device.info.get`, then sends `session.close`.
+Each step is recorded in the log pane.
 
-## 运行
+## Run on Windows
+
+Use Flutter 3.47.8, a Windows host with a Bluetooth adapter, and a device
+advertising in configuration mode. From the repository root:
 
 ```powershell
 cd packages/ble_universal/example
@@ -11,11 +16,12 @@ flutter pub get
 flutter run -d windows
 ```
 
-前提：
+Select **Start scan**, choose a device, and inspect the step log. A
+`roundtrip failed` entry identifies connection, pairing, MTU, write, or
+response-timeout failures. The raw advertisement log distinguishes missing
+plugin delivery from CT-Prov parsing failures.
 
-- Windows 主机带蓝牙射频（内置或 USB dongle）；
-- 设备端固件进配置模式，按 §4.2 以 CT-Prov Service UUID 广播
-  （低功耗相机仓库 hw-v1.2 分支，`ct_prov_app_start` 已接入配置模式）。
-
-界面操作：Start scan → 列表点选设备 → 观察日志窗格；`roundtrip failed`
-会给出具体一步的异常（连接/配对/MTU/写入/响应超时）。
+The example has a committed Windows runner and is included in
+`bash tool/ci.sh check`. Its widget smoke test builds the UI without
+requiring a radio; hardware behavior still requires a physical device.
+See [CT-Prov](../../../docs/ct-prov-protocol.md) for the wire format.

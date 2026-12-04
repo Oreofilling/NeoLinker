@@ -1,5 +1,5 @@
 name: ct_prov_poc
-description: CT-Prov/1 真机 PoC（扫描 → 连接 → device.info.get → session.close）。
+description: CT-Prov/1 hardware diagnostic app for scanning, connecting, and session round trips.
 publish_to: 'none'
 version: 0.1.0
 
@@ -14,7 +14,8 @@ dependencies:
     path: ../
   provisioning_session:
     path: ../../provisioning_session
-  # 诊断用：直接订阅 universal_ble 原始扫描流，核对服务数据是否送达。
+  # Diagnostics: subscribe to raw universal_ble advertisements to verify service-data
+  # delivery.
   universal_ble: ^3.1.1
 
 dev_dependencies:

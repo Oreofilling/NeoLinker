@@ -28,6 +28,7 @@
   "badgeChecking": "Checking",
   "selfcheckQueued": "Queued",
   "btnPauseCountdown": "Pause countdown",
+  "languageLabel": "EN",
   "tipToggleLang": "Switch interface language",
   "btnRecheck": "Re-run checks",
   "btnContinueToScan": "Continue to scan",

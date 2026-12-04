@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:provisioning_session/provisioning_session.dart';
 import 'package:test/test.dart';
 
-/// 记录钩子调用顺序的机器工厂。
+/// Creates a machine recording cleanup hook order.
 (ProvisioningMachine, List<String>) makeMachine() {
   final calls = <String>[];
   final machine = ProvisioningMachine(
@@ -13,7 +13,8 @@ import 'package:test/test.dart';
   return (machine, calls);
 }
 
-/// 走完自检 → 扫描 → 出候选 → 连接 → 读能力 → 选节。
+/// Runs self-check, scanning, candidate selection, connection, capability reading, and
+/// section selection.
 ProvisioningMachine connectedMachine() {
   final (machine, _) = makeMachine();
   machine.completeSelfCheck(canProceed: true);
@@ -25,7 +26,7 @@ ProvisioningMachine connectedMachine() {
 }
 
 void main() {
-  test('初始相位为 selfChecking，phaseChanges 只发后续迁移', () async {
+  test('starts in selfChecking and phaseChanges emits later transitions only', () async {
     final (machine, _) = makeMachine();
     expect(machine.phase, SessionPhase.selfChecking);
 
@@ -38,15 +39,15 @@ void main() {
     ]);
   });
 
-  group('合法链路', () {
-    test('扫描 → 出候选', () {
+  group('legal flows', () {
+    test('scanning finds candidates', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
       expect(machine.phase, SessionPhase.resultsAvailable);
     });
 
-    test('空扫描 → 重扫 → 出候选', () {
+    test('empty scan can rescan and find candidates', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportScanTimeout();
@@ -55,7 +56,7 @@ void main() {
       expect(machine.phase, SessionPhase.resultsAvailable);
     });
 
-    test('指引链路：扫描 → 指引扫描 → 展示指引 → 回扫描', () {
+    test('guided scan shows the guide and returns to scanning', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.beginGuideScan();
@@ -64,7 +65,7 @@ void main() {
       expect(machine.phase, SessionPhase.scanning);
     });
 
-    test('取消指引扫描回到扫描', () {
+    test('cancelling the guide returns to scanning', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.beginGuideScan();
@@ -72,7 +73,7 @@ void main() {
       expect(machine.phase, SessionPhase.scanning);
     });
 
-    test('空结果也能进入指引扫描', () {
+    test('empty results can enter guided scanning', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportScanTimeout();
@@ -80,12 +81,12 @@ void main() {
       expect(machine.phase, SessionPhase.guideScanning);
     });
 
-    test('连接主链路到选节（M2 止点）', () {
+    test('connection sequence reaches section selection', () {
       final machine = connectedMachine();
       expect(machine.phase, SessionPhase.choosingSections);
     });
 
-    test('下发全链路：编辑 → 下发 → 完成 → 清理 → 扫描', () async {
+    test('editing delivers, completes, cleans up, and resumes scanning', () async {
       final machine = connectedMachine();
       machine.beginEditing();
       machine.beginDelivery();
@@ -95,7 +96,7 @@ void main() {
       expect(machine.phase, SessionPhase.scanning);
     });
 
-    test('下发失败 → 回编辑重试', () {
+    test('failed delivery returns to editing for retry', () {
       final machine = connectedMachine();
       machine.beginEditing();
       machine.beginDelivery();
@@ -104,7 +105,7 @@ void main() {
       expect(machine.phase, SessionPhase.editingConfig);
     });
 
-    test('断链与恢复：编辑中断链 → linkLost → 原位恢复', () {
+    test('link loss during editing resumes in place after reconnect', () {
       final machine = connectedMachine();
       machine.beginEditing();
       machine.markLinkLost();
@@ -116,7 +117,7 @@ void main() {
       expect(machine.phase, SessionPhase.choosingSections);
     });
 
-    test('断链可从四个会话相位进入，清理是逃生门', () async {
+    test('four session phases allow link loss and cleanup remains an escape', () async {
       // choosingSections (connectedMachine already stops there).
       final choosing = connectedMachine();
       choosing.markLinkLost();
@@ -138,7 +139,7 @@ void main() {
       expect(machine.phase, SessionPhase.scanning);
     });
 
-    test('completed 不接受断链迁移（应用配置后设备重启属正常断开，不弹窗）', () {
+    test('completed rejects link loss because device restart is expected', () {
       final machine = connectedMachine();
       machine.beginEditing();
       machine.beginDelivery();
@@ -147,8 +148,8 @@ void main() {
     });
   });
 
-  group('web 模式（M5：softAP join 后直接持有链路开网页）', () {
-    test('connecting → webBrowsing → 清理退出（释放链路）', () async {
+  group('web mode holds the joined softAP link while browsing', () {
+    test('connecting enters webBrowsing and cleanup releases the link', () async {
       final (machine, calls) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -163,7 +164,7 @@ void main() {
       expect(calls, contains('release_link'));
     });
 
-    test('webBrowsing 不接受能力链迁移（无能力读取）', () {
+    test('webBrowsing rejects capability transitions', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -179,7 +180,7 @@ void main() {
       );
     });
 
-    test('非 connecting 相位不得进入 webBrowsing', () {
+    test('only connecting can enter webBrowsing', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -187,8 +188,8 @@ void main() {
     });
   });
 
-  group('资源释放钩子', () {
-    test('选定候选时停止发现源（不停链路）', () async {
+  group('resource cleanup hooks', () {
+    test('candidate selection stops discovery without releasing the link', () async {
       final (machine, calls) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -196,7 +197,7 @@ void main() {
       expect(calls, ['stop_sources']);
     });
 
-    test('连接失败：先释放链路，可再返回候选列表', () async {
+    test('connection failure releases the link and allows candidate reselection', () async {
       final (machine, calls) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -208,7 +209,7 @@ void main() {
       expect(machine.phase, SessionPhase.resultsAvailable);
     });
 
-    test('能力失败：释放链路后换设备', () async {
+    test('capability failure releases the link before changing devices', () async {
       final (machine, calls) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -220,7 +221,7 @@ void main() {
       expect(machine.phase, SessionPhase.resultsAvailable);
     });
 
-    test('清理：链路先于停源释放，之后回到扫描', () async {
+    test('cleanup releases the link before stopping discovery and resumes scanning', () async {
       final (machine, calls) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -231,14 +232,14 @@ void main() {
       expect(machine.phase, SessionPhase.scanning);
     });
 
-    test('自检阶段也可直接清理退出', () async {
+    test('self-check can exit through cleanup', () async {
       final (machine, calls) = makeMachine();
       await machine.cleanup();
       expect(calls, ['release_link', 'stop_sources']);
       expect(machine.phase, SessionPhase.scanning);
     });
 
-    test('并发清理只执行一次释放', () async {
+    test('concurrent cleanup releases resources once', () async {
       final (machine, calls) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       final first = machine.cleanup();
@@ -249,8 +250,8 @@ void main() {
     });
   });
 
-  group('问题流', () {
-    test('自检不通过：停留并发布 environment_blocked', () async {
+  group('problem stream', () {
+    test('blocked self-check stays in place and publishes environment_blocked', () async {
       final (machine, _) = makeMachine();
       final emitted = machine.problems.take(1).toList();
       machine.completeSelfCheck(canProceed: false, detail: 'no radio');
@@ -259,12 +260,12 @@ void main() {
       expect(problem.reason, 'environment_blocked');
       expect(problem.message, 'no radio');
       expect(machine.phase, SessionPhase.selfChecking);
-      // 修复后重检放行（图中的 SelfChecking 自环）。
+      // A repeat self-check can proceed after repair.
       machine.completeSelfCheck(canProceed: true);
       expect(machine.phase, SessionPhase.scanning);
     });
 
-    test('连接失败发布问题，携带相位与原因', () async {
+    test('connection failure publishes its phase and reason', () async {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -276,7 +277,7 @@ void main() {
       expect(problem.reason, 'pairing_failed');
     });
 
-    test('reportProblem 不改变相位', () async {
+    test('reportProblem preserves the phase', () async {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       final emitted = machine.problems.take(1).toList();
@@ -287,26 +288,26 @@ void main() {
     });
   });
 
-  group('非法迁移抛 StateError', () {
-    test('未自检完成就报告候选', () {
+  group('illegal transitions throw StateError', () {
+    test('candidate report before self-check completion', () {
       final (machine, _) = makeMachine();
       expect(machine.reportCandidate, throwsStateError);
     });
 
-    test('扫描相位直接读能力完成', () {
+    test('capability completion during scanning', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       expect(machine.capabilitiesRead, throwsStateError);
     });
 
-    test('空结果相位选定候选（须先重扫出候选）', () {
+    test('candidate selection from empty results without rescanning', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportScanTimeout();
       expect(machine.selectCandidate, throwsStateError);
     });
 
-    test('连接相位直接进入选节', () {
+    test('section selection during connecting', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -314,7 +315,7 @@ void main() {
       expect(machine.capabilitiesRead, throwsStateError);
     });
 
-    test('readingCapabilities 相位重复宣告 transportReady', () {
+    test('duplicate transportReady during readingCapabilities', () {
       final (machine, _) = makeMachine();
       machine.completeSelfCheck(canProceed: true);
       machine.reportCandidate();
@@ -323,7 +324,7 @@ void main() {
       expect(machine.transportReady, throwsStateError);
     });
 
-    test('完成相位只能清理（不能直接回扫描）', () {
+    test('completed requires cleanup before scanning', () {
       final machine = connectedMachine();
       machine.beginEditing();
       machine.beginDelivery();
@@ -332,7 +333,7 @@ void main() {
     });
   });
 
-  test('dispose 关闭流', () async {
+  test('dispose closes streams', () async {
     final (machine, _) = makeMachine();
     await machine.dispose();
     expect(machine.isClosed, isTrue);

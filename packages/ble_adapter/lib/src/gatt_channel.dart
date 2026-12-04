@@ -1,33 +1,33 @@
-/// CT-Prov GATT 通道端口：传输层依赖的最小原语集。
-/// 具体实现由 universal_ble 适配器提供；接口于 2026-11-03 真机 PoC
-/// 通过后冻结（NE101 + Windows 往返 3 连，已验证加密特征访问、系统
-/// 配对与 bonding 行为（§4.4））。
+/// Minimal CT-Prov GATT primitives used by transport. ble_universal provides the
+/// implementation; encrypted access, pairing, and bonding were verified on NE101 and
+/// Windows.
 library;
 
-/// CT-Prov Service UUID。
+/// CT-Prov Service UUID.
 const String kCtProvServiceUuid = '7B1E0001-9D5B-4B5B-8F6D-2A4C0B7E0100';
 
-/// C2D 写 Characteristic（客户端到设备，配置写入通道）。
+/// C2D writable characteristic for client-to-device configuration frames.
 const String kC2dCharacteristicUuid = '7B1E0002-9D5B-4B5B-8F6D-2A4C0B7E0100';
 
-/// D2C 指示 Characteristic（设备到客户端，响应与事件通道）。
+/// D2C indication characteristic for responses and events.
 const String kD2cCharacteristicUuid = '7B1E0003-9D5B-4B5B-8F6D-2A4C0B7E0100';
 
-/// META 只读 Characteristic。
+/// Read-only META characteristic.
 const String kMetaCharacteristicUuid = '7B1E0004-9D5B-4B5B-8F6D-2A4C0B7E0100';
 
-/// 已连接的 CT-Prov GATT 通道抽象。实现负责：连接与断开、加密配对
-/// 前置（首次请求前完成）、订阅 D2C 指示、按 Characteristic 读写。
+/// Connected CT-Prov GATT channel. Implementations own connection, disconnection,
+/// pairing/encryption before the first request, D2C subscription, and characteristic
+/// I/O.
 abstract interface class CtGattChannel {
-  /// 当前 ATT_MTU；协商完成前为 23。
+  /// Current ATT_MTU, initially 23 until negotiation finishes.
   int get mtu;
 
-  /// MTU 协商结果通知（每方向一次，会话中途不回退）。
+  /// MTU negotiation notifications, once per direction without mid-session fallback.
   Stream<int> get mtuChanges;
 
-  /// 向 C2D Characteristic 写一帧。必须按调用顺序完成，逐帧可等待。
+  /// Writes one C2D frame. Calls must finish in order and support per-frame awaiting.
   Future<void> writeC2d(List<int> frame);
 
-  /// D2C Characteristic 的指示帧流（实现保证已订阅后才发首个请求）。
+  /// D2C indications; subscribe before sending the first request.
   Stream<List<int>> get d2cFrames;
 }

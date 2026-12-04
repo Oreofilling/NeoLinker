@@ -1,12 +1,11 @@
-/// 桌面端环境探测（M2-3 起，M5 升级 CT-Disc 腿）：BLE 射频 + WLAN 网卡
-/// （AP 通道）+ IPv4 网卡枚举（CT-Disc 通道），汇总为
-/// [EnvironmentCheckReport]。
+/// Desktop readiness probe for BLE, WLAN adapters (AP), and IPv4 interfaces (CT-Disc),
+/// aggregated into
+/// [EnvironmentCheckReport].
 ///
-/// 网卡枚举在 Windows 上用 PowerShell Get-NetAdapter（对象输出，随系统
-/// 语言无关；netsh 文本输出会随 locale 变化，不采用），在 macOS 上读
-/// CoreWLAN 的无线网卡电源状态；CT-Disc 腿走 dart:io 的网卡枚举
-/// （跨平台、无需 PowerShell）。探测失败按该通道 unavailable 处理并
-/// 携带原因，不阻塞其余通道。
+/// Windows uses locale-independent PowerShell Get-NetAdapter JSON rather than localized
+/// netsh output. macOS uses CoreWLAN power state. CT-Disc enumerates dart:io interfaces
+/// on both platforms. Probe failures affect only their channel and retain a diagnostic
+/// reason.
 library;
 
 import 'dart:convert';
@@ -17,7 +16,7 @@ import 'package:ct_disc_adapter/ct_disc_adapter.dart';
 
 import 'mac_wlan.dart';
 
-/// 无线网卡在 Get-NetAdapter 里的 PhysicalMediaType 取值。
+/// Wireless PhysicalMediaType values returned by Get-NetAdapter.
 const String kWlanMediaType = 'Native 802.11';
 
 /// AP channel limited because every WLAN adapter is disabled — the one
@@ -34,12 +33,12 @@ const String kLocationDeniedReason = 'location_denied';
 /// unanswered.
 const String kLocationPendingReason = 'location_pending';
 
-/// 网卡枚举命令（ConvertTo-Json 单网卡时输出对象而非数组，解析层兼容）。
+/// Adapter query; the parser accepts both single-object and array JSON output.
 const String kAdapterQuery =
     'Get-NetAdapter -Physical | Select-Object Name,Status,PhysicalMediaType'
     ' | ConvertTo-Json -Compress';
 
-/// 一块物理网卡的探测快照。
+/// Snapshot of one physical network adapter.
 final class NetAdapterInfo {
   const NetAdapterInfo({
     required this.name,
@@ -49,14 +48,14 @@ final class NetAdapterInfo {
 
   final String name;
 
-  /// Get-NetAdapter 的 Status：Up / Disconnected / Disabled 等。
+  /// Get-NetAdapter Status, such as Up, Disconnected, or Disabled.
   final String status;
 
-  /// PhysicalMediaType：'Native 802.11' 为 WLAN，'802.3' 为以太网。
+  /// PhysicalMediaType: 'Native 802.11' for WLAN, '802.3' for Ethernet.
   final String mediaType;
 }
 
-/// 解析 kAdapterQuery 的 JSON 输出；不可解析返回 null。
+/// Parses kAdapterQuery JSON; returns null for invalid output.
 List<NetAdapterInfo>? parseNetAdapters(String jsonText) {
   Object? decoded;
   try {
@@ -76,9 +75,9 @@ List<NetAdapterInfo>? parseNetAdapters(String jsonText) {
   ];
 }
 
-/// WLAN 网卡列表 → AP 通道结论：有已启用的无线网卡即可用（未连接也
-/// 能扫描热点）；网卡全被禁用为受限（可修复）；无无线网卡或探测失败
-/// 为不可用（UI 呈现为能力限制，而不是空列表）。
+/// Maps WLAN adapters to AP readiness. An enabled adapter can scan while disconnected.
+/// All disabled means limited and repairable; missing adapters or probe failure means
+/// unavailable rather than an empty scan.
 ChannelReadiness apChannelReadiness(List<NetAdapterInfo>? adapters) {
   if (adapters == null) {
     return const ChannelReadiness(
@@ -112,10 +111,9 @@ ChannelReadiness apChannelReadiness(List<NetAdapterInfo>? adapters) {
   );
 }
 
-/// CoreWLAN 网卡状态 → [apChannelReadiness] 认的网卡列表：无无线网卡为
-/// 空列表；电源关闭为一块 Disabled 的无线网卡（判为受限，扫描页随之
-/// 提供"打开 Wi-Fi 设置"）；电源开启为就绪。状态未知（通道不可用）
-/// 保持 null，结论是探测失败而不是猜测。
+/// Converts CoreWLAN state for [apChannelReadiness]: no adapter gives an empty list,
+/// powered off gives a Disabled adapter, and powered on gives readiness. Unknown state
+/// stays null and reports probe failure instead of guessing.
 List<NetAdapterInfo>? apAdaptersFromMacState(MacWlanAdapterState? state) {
   if (state == null) return null;
   if (!state.present) return const [];
@@ -162,9 +160,9 @@ ChannelReadiness apReadinessWithLocation(
   };
 }
 
-/// CT-Disc 通道结论（M5：从预留常量升级为真实网卡枚举）：有物理网卡
-/// 即可用（加入组播监听）；只有 VPN/虚拟网卡为受限（NIC 选择器可显式
-/// 勾选）；枚举失败或无任何 IPv4 端点为不可用。
+/// Maps IPv4 interfaces to CT-Disc readiness. Physical adapters are available; only
+/// VPN/virtual adapters means limited and requires opt-in. No endpoints or enumeration
+/// failure means unavailable.
 ChannelReadiness ctDiscChannelReadiness(List<NicEndpoint>? endpoints) {
   if (endpoints == null) {
     return const ChannelReadiness(
@@ -197,7 +195,7 @@ ChannelReadiness ctDiscChannelReadiness(List<NicEndpoint>? endpoints) {
   );
 }
 
-/// 桌面端环境探测：BLE 与网卡枚举并行执行，失败互不牵连。
+/// Probes BLE and network adapters concurrently; failures stay isolated.
 class DesktopEnvironmentProbe {
   DesktopEnvironmentProbe({
     Future<CtEnvironmentReport> Function()? probeBle,
@@ -206,8 +204,8 @@ class DesktopEnvironmentProbe {
     Future<List<NicEndpoint>> Function({bool includeVirtual})? nicEnumerator,
     this.legTimeout = const Duration(seconds: 10),
   }) : _probeBle = probeBle ?? UniversalCtEnvironment.probe,
-       // 注入的 enumerateAdapters 保留 JSON 字符串契约（测试夹具沿用），
-       // 包装成网卡列表；默认来源按宿主分派。
+       // Keep the injected JSON enumeration contract used by fixtures; wrap it as an
+       // adapter list. Default enumeration depends on the host.
        _enumerateAdapters = enumerateAdapters == null
            ? _adaptersForHost
            : _adaptersFromJson(enumerateAdapters),
@@ -230,10 +228,10 @@ class DesktopEnvironmentProbe {
   /// silent (the controller guards re-entry with an in-flight flag).
   final Duration legTimeout;
 
-  /// 一次完整探测。BLE 探测异常按 transient 降级（携带原因）。
+  /// Runs a full probe; BLE exceptions degrade to transient with details.
   Future<EnvironmentCheckReport> probe() async {
-    // 用 try/catch 而不是 Future.catchError：抛错的 async 闭包实际类型
-    // 参数是 Never，catchError 的运行时类型检查会拒绝处理器返回值。
+    // Use try/catch: a throwing async closure can infer Never, causing
+    // Future.catchError runtime checks to reject the handler return value.
     final results = await Future.wait([
       _guardedBleProbe().timeout(legTimeout, onTimeout: _bleTimedOut),
       _guardedAdapters().timeout(legTimeout, onTimeout: () => null),
@@ -285,8 +283,9 @@ class DesktopEnvironmentProbe {
     }
   }
 
-  /// 把注入的 JSON 字符串枚举器包装成网卡列表来源（测试夹具的契约
-  /// 保持不变）。块体闭包不能写在构造初始化列表里，所以经由本方法返回。
+  /// Wraps the injected JSON enumerator without changing fixture contracts. A method
+  /// supplies the block closure because constructor initializers cannot contain it
+  /// directly.
   static Future<List<NetAdapterInfo>?> Function() _adaptersFromJson(
     Future<String?> Function() enumerateAdapters,
   ) {
@@ -308,8 +307,8 @@ class DesktopEnvironmentProbe {
 
   static Future<MacLocationStatus?> _noLocationStatus() async => null;
 
-  /// 默认网卡来源，按宿主分派：Windows 走 PowerShell，macOS 读 CoreWLAN
-  /// 电源状态，其余宿主不提供网卡信息（结论降级为探测失败）。
+  /// Default adapter source: PowerShell on Windows, CoreWLAN on macOS. Other hosts
+  /// return unknown so readiness reports probe failure.
   static Future<List<NetAdapterInfo>?> _adaptersForHost() async {
     if (Platform.isWindows) {
       final jsonText = await _queryAdaptersViaPowerShell();

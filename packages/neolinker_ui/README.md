@@ -1,7 +1,31 @@
 # neolinker_ui
 
-NL 设计系统（NeoLinker Design System）：`tokens.dart` 由 `tool/gen_tokens.py` 从原型 OKLCH 令牌生成（勿手改），亮/暗两套经 ThemeExtension 注册（`context.nl.xxx`）。组件遵循：静态卡片仅边框、状态徽章带图标/点、骨架屏加载、下划线 tabs、单色 primary。
+NeoLinker Design System: light/dark color tokens, typography, themes, and
+shared widgets. `lib/src/tokens.dart` is **maintained by hand**; usage rules
+are defined in [design-rules.md](../../docs/design-rules.md). The retired
+prototype token generator has been removed.
 
-## i18n
+Use `context.nl` for theme colors and `NLType`, `NLRadii`, and `NLDurations`
+for typography, corners, and motion. Content cards use borders and surface
+contrast; `NLCard(elevated: true)` is reserved for overlays. Primary actions
+are monochrome, while cyan identifies focus, selection, or progress.
 
-组件不硬编码任何用户可见文案（`label` 等一律由应用层传入并本地化）；语言资源归应用层（见 desktop_app/lib/l10n）。
+Exported widgets include `NLBadge`, `NLButton`, `NLCard`, `NLLogo`,
+`NLSkeleton`, and `NLTabBar`. Pass already localized labels from the app;
+shared components must not hardcode product copy. Translation resources
+belong to `apps/desktop_app/lib/l10n/`.
+
+## Verify
+
+Use the Flutter 3.47.8 toolchain pinned in CI:
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+```
+
+When changing brand geometry, keep `NLLogo`, the SVG masters in `design/`,
+and `tool/gen_app_icon.py` aligned in the same 0..96 coordinate space.
+The icon generator requires Pillow and updates the Windows icon, macOS
+asset catalog, and reusable brand PNG assets.

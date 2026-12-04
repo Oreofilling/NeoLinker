@@ -1,5 +1,5 @@
 name: ble_adapter
-description: CT-Prov/1 BLE 适配层（§4 发现解析 + GATT 传输；universal_ble 具体实现待真机 PoC 冻结）
+description: CT-Prov/1 BLE discovery parsing and GATT transport interfaces.
 publish_to: none
 version: 0.1.0
 environment:

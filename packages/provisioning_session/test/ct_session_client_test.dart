@@ -5,9 +5,8 @@ import 'package:ct_prov_core/ct_prov_core.dart';
 import 'package:provisioning_session/provisioning_session.dart';
 import 'package:test/test.dart';
 
-/// 测试内扮演固件侧：C2D 帧喂给重组器，按 op 生成响应信封，切片后经
-/// D2C 流回传 —— 与 components/ct_prov_ble 的行为对齐（device.info.get /
-/// session.close / 其余 op 回 UNSUPPORTED_OPERATION）。
+/// Firmware-side fake: reassemble C2D, generate a response by op, slice it, and publish
+/// D2C. Mirrors device.info.get/session.close and UNSUPPORTED_OPERATION fallback.
 final class FakeCtDevice implements CtGattChannel {
   FakeCtDevice({
     this.mtu = 23,
@@ -28,22 +27,23 @@ final class FakeCtDevice implements CtGattChannel {
   final String firmware;
   final StreamController<int> _mtuChanges = StreamController<int>.broadcast();
 
-  /// config.set 改回指定错误码（如 FIELD_NOT_SUPPORTED）。
+  /// Overrides config.set with a specified error code, such as FIELD_NOT_SUPPORTED.
   final String? rejectConfigSet;
 
-  /// false → config.get 回 UNSUPPORTED_OPERATION。
+  /// False makes config.get return UNSUPPORTED_OPERATION.
   final bool supportsConfigGet;
 
-  /// 最近一次收到的 config.set data（断言载荷原样到达）。
+  /// Latest config.set data, for asserting payload preservation.
   Map<String, Object?>? lastConfigSet;
 
-  /// communication.scan 收到的请求 data（断言 section/cursor）。
+  /// Received communication.scan data, for section/cursor assertions.
   Map<String, Object?>? lastScanRequest;
 
   @override
   Stream<int> get mtuChanges => _mtuChanges.stream;
 
-  // 广播流：未 open 的用例里 close() 不等监听者，避免 tearDown 挂起。
+  // Broadcast streams close without listeners in unopened cases, avoiding teardown
+  // hangs.
   final StreamController<List<int>> _d2c =
       StreamController<List<int>>.broadcast();
 
@@ -54,13 +54,13 @@ final class FakeCtDevice implements CtGattChannel {
   int _serverMessageId = 0;
   int _responseFrames = 0;
 
-  /// §11：session.close 回包后设备主动断链。
+  /// The device disconnects after responding to session.close.
   bool disconnected = false;
 
-  /// device.info.get 改回 UNSUPPORTED_OPERATION（错误路径用）。
+  /// Makes device.info.get return UNSUPPORTED_OPERATION for error coverage.
   final bool rejectDeviceInfo;
 
-  /// 回传响应的总帧数（验证 MTU 23 下确实走多帧）。
+  /// Total response frames, verifying fragmentation at MTU 23.
   int get responseFrames => _responseFrames;
 
   @override
@@ -95,7 +95,7 @@ final class FakeCtDevice implements CtGattChannel {
       );
     } else if (envelope.opName ==
         ProvOp.communicationCapabilitiesGet.wireName) {
-      // §8 NE101 形态：无 comm 节，wifi 无 bssid，cellular 无 roaming。
+      // NE101 capabilities omit comm, Wi-Fi bssid, and cellular roaming.
       responseJson = encodeResponse(
         id: envelope.id,
         op: '${ProvOp.communicationCapabilitiesGet.wireName}.result',
@@ -155,7 +155,8 @@ final class FakeCtDevice implements CtGattChannel {
     } else if (envelope.opName == ProvOp.communicationScan.wireName) {
       lastScanRequest = Map<String, Object?>.from(envelope.data);
       final cursor = envelope.data['cursor'];
-      // 两页固定数据：cursor 为空第一页（more=true），否则第二页收尾。
+      // Fixed two-page data: no cursor gives the first page with more=true, otherwise
+      // the final page.
       final firstPage = cursor == null || cursor == '';
       responseJson = encodeResponse(
         id: envelope.id,
@@ -264,7 +265,7 @@ void main() {
     expect(info.firmware, 'v0.3.2-dev');
     expect(info.power, ['battery']);
     expect(info.protocolVersion, 1);
-    // MTU 23 → 每帧载荷 15 字节，device.info 响应必然分片。
+    // MTU 23 gives 15 payload bytes per frame, forcing device.info fragmentation.
     expect(device.responseFrames, greaterThan(1));
     expect(device.disconnected, isFalse);
   });
@@ -411,7 +412,7 @@ void main() {
     expect(first.items.first.networkId, 'Office-2.4G');
     expect(first.items.first.signal, -48);
     expect(first.items.first.channel, 6);
-    // halow 条目的扩展字段（country）进 extras，不丢。
+    // HaLow extension fields such as country survive in extras.
     expect(first.items[1].extras, containsPair('country', 'CN'));
     expect(first.more, isTrue);
     expect(first.cursor, 'page-2');
@@ -439,7 +440,7 @@ void main() {
 
     expect(stored?['wifi'], {
       'ssid': 'Office-2.4G',
-      'password': '********', // 密码类字段由设备决定掩码，客户端原样透传
+      'password': '********', // The device chooses password masking; the client preserves it unchanged.
     });
     expect(stored?['mqtt']?['port'], 8883);
 

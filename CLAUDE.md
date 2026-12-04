@@ -1,60 +1,63 @@
-# CLAUDE.md
+# Repository guidance
 
-Guidance for Claude Code (or any coding agent) working in this repository.
-Human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Guidance for coding agents working in this repository. Human contributors:
+see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Commands
 
-Work happens inside `apps/desktop_app` or one of the `packages/*`; there is
-no top-level build.
+Use Flutter **3.47.8** and its bundled Dart 3.13.7, matching
+[CI](.github/workflows/ci.yml). There is no top-level Flutter package.
 
 ```bash
-cd apps/desktop_app
-flutter pub get
-flutter gen-l10n          # after any ARB edit — before analyze
-flutter analyze           # warnings are fatal in CI
-flutter test
-flutter build windows --release
+bash tool/ci.sh check          # all packages, BLE example, and desktop app
+bash tool/ci.sh build          # checks plus Windows release build
+bash tool/ci.sh build-macos    # checks plus macOS release build
+python3 tool/repository.py check
+python3 tool/repository.py clean --dry-run
+python3 tool/repository.py clean
 ```
 
-CI runs analyze + test + a release build for every package on each push
-(`tool/ci.sh`).
+For a single package, run `flutter pub get`, `flutter analyze`, and
+`flutter test` inside it. In `apps/desktop_app`, run `flutter gen-l10n`
+after dependency resolution and after any ARB edit, before analysis.
+Windows CI checks every push/PR and builds releases on version tags or a
+manual build request. macOS CI checks and builds on every run; artifacts
+are uploaded only for version tags or manual build requests.
 
-## Non-negotiables
+## Conventions
 
-- **Flutter 3.47.8 pinned** — newer stable versions currently fail
-  `flutter analyze` on deprecation infos this tree hasn't migrated to.
-- **`flutter gen-l10n` before `flutter analyze`** — generated localization
-  files are gitignored; analyze fails on stale generated output.
-- **English everywhere** — identifiers, comments, commit messages, CI
-  config, and error reason strings. UI copy lives only in the ARB files
-  (`apps/desktop_app/lib/l10n/app_*.arb`; zh is the template language, en
-  the second language).
-- **`neolinker_ui` components never hardcode copy** — labels are passed in,
-  already localized, by the app layer.
-- **Design tokens are generated** — `packages/neolinker_ui/lib/src/tokens.dart`
-  comes from `tool/gen_tokens.py`; never hand-edit it. Widgets read colors
-  via `context.nl.*`, never raw hex.
-- **Brand mark stays in sync** — when the geometry changes, update
-  `design/logo.svg`, the `NLLogo` widget, and `tool/gen_app_icon.py`
-  together (all share the same 0..96 coordinate space).
-- **Conventional Commits** (`feat:`, `fix:`, `docs:`, …); subject under 50
-  characters, imperative mood.
-- **No secrets or internal infrastructure details** in code, docs, tests,
-  or examples.
+- Use English in identifiers, comments, test descriptions, configuration,
+  and diagnostics. Chinese translation text belongs only in ARB resources;
+  localized documentation may remain in Markdown. Tests use localized
+  getters; Unicode escapes are appropriate for non-ASCII input fixtures.
+- Keep both `app_zh.arb` (template) and `app_en.arb` complete. Generated
+  localization classes and native plugin registrants are ignored.
+- Shared `neolinker_ui` components receive localized labels from callers.
+- Maintain `packages/neolinker_ui/lib/src/tokens.dart` by hand according to
+  [design-rules.md](docs/design-rules.md). Widgets use `context.nl` colors.
+- Brand geometry changes must update SVG masters, `NLLogo`, and
+  `tool/gen_app_icon.py` together in their shared 0..96 coordinate space.
+- Keep generated builds, caches, dependency metadata, logs, and verification
+  reports out of source control. Verification reports belong in the system
+  temporary directory. Run cleanup after local verification when handing
+  over a source-only workspace.
+- Use Conventional Commits with imperative subjects under 50 characters.
+- Do not add secrets or internal infrastructure details to source or docs.
 
-## Where things are
+## Architecture
 
-- Protocol wire format: `packages/ct_prov_core` + `packages/test_vectors`
-  (golden vectors); specs in [docs/ct-prov-protocol.md](docs/ct-prov-protocol.md)
-  and [docs/ct-config-schema.md](docs/ct-config-schema.md).
-- Discovery channels (BLE advert scan / softAP SSID / CT-Disc multicast):
-  `packages/discovery_domain` plus the adapters under `packages/`.
-- Session phases (connect → capabilities → configure → deliver → receipt):
-  `packages/provisioning_session`.
-- Config-section schemas and validation: `packages/communication_domain`.
-- Windows and macOS are the supported platforms; the macOS build targets
-  Apple Silicon. Do not add platform branches for others without a plan to
-  test them. CI runs the suite on both a Windows and a macOS runner, so
-  platform-specific code needs an injectable seam and host-aware tests
-  (`apps/desktop_app/test/mac_wlan_test.dart` shows the pattern).
+- `ct_prov_core` and `test_vectors`: wire format and shared golden vectors;
+  see [protocol](docs/ct-prov-protocol.md) and
+  [configuration schema](docs/ct-config-schema.md).
+- `discovery_domain` and adapters: BLE, hotspot SSID, and CT-Disc multicast
+  discovery merged into one registry.
+- `provisioning_session`: capabilities, CT-Prov operations, phase machine,
+  and resource cleanup hooks.
+- `communication_domain`: section values, capability gates, validation,
+  and payload construction.
+- `apps/desktop_app`: orchestration and UI. BLE uses in-app provisioning;
+  hotspot and LAN flows open device web pages in the embedded console.
+
+Windows and macOS are supported native hosts; macOS releases target Apple
+Silicon. Platform behavior needs injectable seams and host-aware tests,
+as demonstrated by `apps/desktop_app/test/mac_wlan_test.dart`.

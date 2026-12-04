@@ -25,8 +25,8 @@ NeoLinker 是面向 **CamThink NE 系列低功耗 AI 相机**和 **EK410 墨水�
 - **能力驱动的配置表单**——设备上报自身支持的配置模块（Wi-Fi / 蜂窝 /
   MQTT / webhook …），表单按上报生成并预填当前值。
 - **内嵌网页**——热点设备的配置网页和 NE503 的管理页在应用内直接打开。
-- **回执与历史**——每次完成的会话写出按设备的纯文本回执；历史可列表、
-  可导出。
+- **回执与历史**——已完成会话的回执保存在本次运行的内存中，可复制或导出为
+  纯文本；关闭应用后历史清空。
 
 ## 机型支持
 
@@ -49,9 +49,8 @@ NeoLinker 连上热点后在应用内打开这个网页；NE503 经局域网发�
 运行要求：Windows 10/11 x64、WebView2 Evergreen 运行时（Win11 及多数已更新
 的 Win10 自带）、BLE 通道需要蓝牙适配器。
 
-当前正式版本 v0.3.0 还不包含 EK410 支持、NE301 蓝牙配网和 macOS 版，另有两个
-已知问题（已在 `main` 上修复）：电脑蓝牙不可用时三路都扫不到（开启蓝牙或插一个
-USB 蓝牙适配器）；MQTT 表单没有服务器地址输入框。
+当前源码版本为 `0.3.0`。本文描述当前工作区的实现，发布标签中的下载包可能
+包含较早的功能集，请同时阅读对应版本的发布说明。
 
 ## macOS
 
@@ -84,18 +83,43 @@ macOS 版支持 Apple 芯片，功能与 Windows 一致：BLE / 设备热点 / �
 
 ```bash
 git clone https://github.com/camthink-ai/NeoLinker.git
-cd neolinker/apps/desktop_app
+cd NeoLinker/apps/desktop_app
 flutter pub get
-flutter gen-l10n          # 改 ARB 后重新生成本地化代码
+flutter gen-l10n          # Regenerate after ARB edits
 flutter analyze
 flutter test
-flutter run -d windows    # 或：flutter build windows --release
+flutter run -d windows    # Or: flutter build windows --release
 ```
 
 CI 在每次 push 对所有包跑 analyze + test（Windows、macOS 两个 runner 各一遍）；
 Windows release 构建仅在 `v*` 标签与手动触发时执行，构建产物
-（`neolinker-windows-x64`、`neolinker-macos-arm64`）也只在这时上传。入口
+（`neolinker-windows-x64`、`neolinker-macos-arm64`）也只在这时上传。macOS 每次运行
+都会执行 release 构建。入口
 [tool/ci.sh](tool/ci.sh)。
+
+## 验证与清理
+
+环境需提供 Flutter 3.47.8（Dart 3.13.7）和 Python 3。在仓库根目录执行：
+
+```bash
+bash tool/ci.sh check
+python3 tool/repository.py check
+python3 tool/repository.py clean --dry-run
+python3 tool/repository.py clean
+```
+
+CI 检查覆盖全部包、BLE 真机诊断示例和桌面应用。`build` 模式追加 Windows
+release 构建，`build-macos` 追加 macOS release 构建，分别需要对应系统。
+Windows 下的 `tool/verify.ps1` 还会运行应用集成测试及可选真机探测，报告和转录
+写到 `%TEMP%/neolinker-verification/`。可选 MSIX 签名目录通过
+`NEOLINK_SIGNING_DIRECTORY` 指定。
+
+清理会移除构建输出、缓存、依赖元数据、本地化代码、插件注册文件和临时输出。
+字体、图标、SVG 母版和品牌 PNG 是正式资源，予以保留。清理后再次开发前应执行
+`flutter pub get`，桌面应用还需 `flutter gen-l10n`。
+
+源码、注释、测试名称和配置说明统一英文；中文界面文案只保留在 ARB 资源中，
+Markdown 文档可以使用中文。CI 中的源码检查会验证这一约定。
 
 ## 仓库结构
 
@@ -115,7 +139,7 @@ neolinker/
 │   ├── ap_discovery_adapter/  # softAP 发现适配（Windows WLAN SSID 扫描）
 │   └── ct_disc_adapter/       # CT-Disc 局域网发现适配（组播 announce 监听）
 ├── design/                    # 品牌标（链·N）：SVG 母版 + PNG 导出
-└── tool/                      # CI 入口、设计令牌与应用图标生成脚本
+└── tool/                      # CI 入口、源码检查与清理、真机验证和图标生成脚本
 ```
 
 ## 文档
@@ -142,14 +166,14 @@ neolinker/
 
 ### 设计令牌
 
-`packages/neolinker_ui/lib/src/tokens.dart` 由 `tool/gen_tokens.py` 生成
-（OKLCH 令牌，亮/暗两套，经 `ThemeExtension` 注册）；Widget 内用
-`context.nl.background` 等访问，**勿手改生成文件**，改设计先改原型再重新生成。
+`packages/neolinker_ui/lib/src/tokens.dart` 现为**手工维护**，使用规则见
+[界面设计规则](docs/design-rules.md)。亮暗令牌经 `ThemeExtension` 注册，
+Widget 使用 `context.nl.background` 等访问。旧原型令牌生成器已移除。
 
 ### 品牌标（链·N）
 
 - 母版 `design/logo.svg`（单墨 currentColor，随语境着色）；`design/logo-tile.svg`
-  （App 图标基形）。概念稿见 `design/logo-concepts.html`。
+  （App 图标基形）。过时的概念展示页已移除。
 - App 图标与 PNG 由 `tool/gen_app_icon.py` 生成（16–256 多尺寸；≤24px 用
   简化形）。
 - UI 内一律用 `NLLogo` 组件，不贴图；改几何时同步母版 / 组件 / 生成脚本

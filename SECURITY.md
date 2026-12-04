@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.2.x   | ✅        |
+| 0.3.x   | ✅        |
 
 Only tagged releases are supported. CI build artifacts from `main` are
 development snapshots.
@@ -20,7 +20,7 @@ unavailable to you, contact the maintainers via the GitHub profile linked
 on the [repository page](https://github.com/camthink-ai/NeoLinker).
 
 Please include: affected component (app / package name), app version
-(shown in the sidebar footer), Windows version, steps or proof of concept,
+(shown in the sidebar footer), OS version, steps or proof of concept,
 and impact assessment. We aim to acknowledge reports within a few business
 days.
 

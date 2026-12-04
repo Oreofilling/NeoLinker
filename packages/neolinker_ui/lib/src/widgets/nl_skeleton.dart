@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import '../tokens.dart';
 
-/// 骨架屏（加载态不用转圈）：shimmer 渐变横移，动画只动 transform/渐变相位。
+/// Skeleton loading uses a moving shimmer gradient instead of a spinner.
 class NLSkeleton extends StatefulWidget {
   const NLSkeleton({super.key, this.width = double.infinity, this.height = 12, this.radius});
 

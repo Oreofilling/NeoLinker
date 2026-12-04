@@ -1,12 +1,13 @@
-/// 载荷组装：把节对象按能力 fields 过滤成 config.set 的 data 结构。
-/// 约束：调用方应先通过 [validateSection]（本层不再校验值，只做门控与
-/// 省略），未声明的字段一律不进载荷。
+/// Builds config.set data by filtering section values against capability fields. Call
+/// [validateSection] first; this layer gates and omits fields without revalidating
+/// values. Undeclared fields never enter the payload.
 library;
 
 import 'sections.dart';
 import 'validation.dart';
 
-/// 单节载荷：只含已声明且用户提供的字段；空字符串密码省略（开放网络）。
+/// Single-section payload with declared, user-supplied fields only. Omit empty
+/// passwords for open networks.
 Map<String, Object?> buildSectionPayload(
   ConfigSection section, {
   required List<String> declaredFields,
@@ -106,16 +107,16 @@ Map<String, Object?> buildSectionPayload(
 bool _present(String? value, List<String> declared, String field) =>
     value != null && value.isNotEmpty && declared.contains(field);
 
-/// 多节组装结果：payload 可直接作 config.set 的 data；问题按节收集
-/// （节名作 field），有问题的节不进载荷。
+/// Multi-section result: payload is config.set data; problems are grouped by section
+/// name, and invalid sections are omitted.
 final class ConfigPayload {
   const ConfigPayload(this.payload, this.problems);
   final Map<String, Map<String, Object?>> payload;
   final List<FieldProblem> problems;
 }
 
-/// 组装多节载荷。[sectionFields] 是能力声明的「节名 → fields」映射；
-/// 不在其中的节属于能力未声明（SECTION_NOT_SUPPORTED），整节拒绝。
+/// Assembles sections using the capability [sectionFields] map. Undeclared sections are
+/// rejected as SECTION_NOT_SUPPORTED.
 ConfigPayload assembleConfigPayload(
   Map<String, ConfigSection> sections, {
   required Map<String, List<String>> sectionFields,

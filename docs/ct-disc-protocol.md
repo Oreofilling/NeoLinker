@@ -1,7 +1,16 @@
 # CT-Disc Protocol Specification
 
 **Version**: 1.2.0
-**Date**: 2026-06-03
+**Protocol date**: 2026-06-03
+
+**Client documentation reviewed**: 2026-12-03
+
+NeoLinker's current adapter listens for UDP multicast `ct-announce`
+datagrams and merges them with BLE/AP candidates by MAC suffix. It keeps
+IP/port metadata; the desktop NE503 action opens the HTTPS management
+console. This repository does not implement the MQTT discovery/management
+channel or every management command described by this broader protocol.
+See `packages/ct_disc_adapter` for the implemented discovery subset.
 
 ---
 

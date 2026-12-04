@@ -1,9 +1,8 @@
-/// 配置节联合类型（决策 C-04）：七个节各为一个不可变值对象，字段集与
-/// CT_CONFIG_SCHEMA.md 一一对应。可选字段用可空类型，null 表示「用户未
-/// 提供」，序列化时省略。
+/// Seven immutable configuration section types matching docs/ct-config-schema.md.
+/// Nullable fields represent omitted user input and are skipped during serialization.
 library;
 
-/// 活动网络类型（comm.type 与设备形态共用词表）。
+/// Active network type, shared by comm.type and device descriptions.
 enum CommunicationMode {
   wifi('wifi'),
   cat1('cellular'),
@@ -12,11 +11,11 @@ enum CommunicationMode {
 
   const CommunicationMode(this.wireName);
 
-  /// 协议 wire 名（comm.type 的取值）。
+  /// Protocol wire name used by comm.type.
   final String wireName;
 }
 
-/// 配置节基类：name 即 config.set 顶层的节名。
+/// Base section type; name is the top-level config.set section key.
 sealed class ConfigSection {
   const ConfigSection(this.name);
   final String name;
@@ -27,13 +26,13 @@ final class WifiSection extends ConfigSection {
       : super('wifi');
   const WifiSection.empty() : this(ssid: '', password: '');
 
-  /// 1~31 字节；隐藏网络直接输入 SSID。
+  /// 1-31 UTF-8 bytes; hidden networks accept a directly entered SSID.
   final String ssid;
 
-  /// 8~63 字节；空串表示开放网络（载荷省略）。
+  /// 8-63 bytes; empty means an open network and is omitted from payloads.
   final String password;
 
-  /// 锁定特定 AP；仅能力声明 bssid 的设备（NE301）。
+  /// Locks to a specific AP, only when bssid is declared by capabilities (NE301).
   final String? bssid;
 }
 
@@ -48,18 +47,18 @@ final class CellularSection extends ConfigSection {
   }) : super('cellular');
   const CellularSection.empty() : this(apn: '');
 
-  /// 1~64 字节；能力声明免配置卡（fields 不含 apn）时省略。
+  /// 1-64 bytes; omit for automatic SIMs whose capabilities do not declare apn.
   final String apn;
   final String? username;
   final String? password;
 
-  /// 4~8 位数字。
+  /// 4-8 decimal digits.
   final String? pin;
 
-  /// none / pap / chap / pap_or_chap，缺省 none。
+  /// none / pap / chap / pap_or_chap; defaults to none.
   final String? auth;
 
-  /// 仅能力声明 roaming 的设备（NE301）。
+  /// Only for devices declaring roaming in capabilities (NE301).
   final bool? roaming;
 }
 
@@ -70,13 +69,13 @@ final class HalowSection extends ConfigSection {
     this.country,
   }) : super('halow');
 
-  /// 1~32 字节。
+  /// 1-32 bytes.
   final String ssid;
 
-  /// 8~63 字节；空串表示开放网络。
+  /// 8-63 bytes; empty means an open network.
   final String password;
 
-  /// 两位大写国家/区域代码（如 CN、US）。
+  /// Two uppercase country/region letters, such as CN or US.
   final String? country;
 }
 
@@ -98,7 +97,8 @@ final class EthernetSection extends ConfigSection {
   final String? netmask;
 }
 
-/// 活动网络选择器：写入即切换；type 必须是能力中声明的网络节。
+/// Active network selector; writing switches networks. type must name a declared
+/// network section.
 final class CommSection extends ConfigSection {
   const CommSection({required this.type}) : super('comm');
   final CommunicationMode type;
@@ -119,20 +119,20 @@ final class MqttSection extends ConfigSection {
 
   final bool enable;
 
-  /// 域名或 IP 字面量，≤128 字节。
+  /// Domain name or IP literal, at most 128 bytes.
   final String host;
 
-  /// 1..65535；启用 TLS 时推荐 8883。
+  /// 1..65535; 8883 is recommended with TLS.
   final int port;
   final String? clientId;
   final String? username;
   final String? password;
   final bool? tls;
 
-  /// 数据上报主题，不得包含 +/# 通配符。
+  /// Data publishing topic; + and # wildcards are forbidden.
   final String? topic;
 
-  /// 0..2，缺省 0。
+  /// 0..2, default 0.
   final int? qos;
 }
 
@@ -146,12 +146,12 @@ final class WebhookSection extends ConfigSection {
 
   final bool enable;
 
-  /// http/https 绝对 URI，≤256 字节。
+  /// Absolute HTTP/HTTPS URI, at most 256 bytes.
   final String url;
 
-  /// 签名密钥；仅能力声明 secret 的设备（NE301）。
+  /// Signing secret, only when declared by capabilities (NE301).
   final String? secret;
 
-  /// 「Key: Value」附加请求头；能力未声明时不得提交。
+  /// Additional Key: Value header; omit unless declared by capabilities.
   final String? header;
 }

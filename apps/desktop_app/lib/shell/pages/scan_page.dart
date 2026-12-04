@@ -477,7 +477,7 @@ class _ScanPageState extends State<ScanPage> {
   }
 
   /// Channel environment (v7d): one compact status strip by default —
-  /// "BLE 可用 · AP 受限 · CT-Disc 不可用" at a glance; 查看详情 unfolds
+  /// "BLE available / AP limited / CT-Disc unavailable" at a glance; details unfold
   /// the three detail cards. Readiness dot colors follow the status
   /// palette (green/amber/red), never brand cyan.
   Widget _channelSection(

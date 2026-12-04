@@ -1,5 +1,5 @@
-// M2-4 页面冒烟测试：壳随相位自动切页；候选行忙态禁选；连接失败错误卡
-// 返回列表；扫描超时空态页；能力页节列表与勾选。
+// Page smoke tests cover phase navigation, busy candidates, connection recovery, scan
+// timeout, and capability section selection.
 library;
 
 import 'dart:async';
@@ -29,6 +29,9 @@ import 'package:desktop_app/services/wifi_settings_opener.dart';
 import 'package:desktop_app/shell/widgets/scan_radar.dart';
 
 import 'provisioning_fakes.dart';
+import 'package:desktop_app/l10n/app_localizations_zh.dart';
+
+final _zh = AppLocalizationsZh();
 
 ProvisioningController wiredController(
   FakeSource source,
@@ -56,15 +59,15 @@ ProvisioningController wiredController(
   selfCheckHold: selfCheckHold,
 );
 
-/// 连续单帧泵：链路环节都是微任务，逐帧推进即可收敛（骨架屏动画禁 settle）。
+/// Pump individual frames to flush link microtasks; skeleton animations never settle.
 Future<void> settle(WidgetTester tester, [int frames = 12]) async {
   for (var i = 0; i < frames; i++) {
     await tester.pump(const Duration(milliseconds: 16));
   }
 }
 
-/// 泵根组件：跟随系统语言默认为中文（testWidgets 默认 en-US，E5 后语言
-/// 由平台列表解析），设置存储禁用避免写真实 APPDATA。
+/// Pumps the app with an explicit Chinese system locale and disabled settings storage
+/// to avoid writing actual application settings.
 Future<void> pumpApp(
   WidgetTester tester,
   ProvisioningController controller, {
@@ -96,7 +99,7 @@ Future<void> pumpApp(
 }
 
 void main() {
-  testWidgets('全链路：自检过 → 候选行 → 连接 → 模块列表进入配置', (tester) async {
+  testWidgets('self-check through device selection and connection into configuration', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -105,37 +108,37 @@ void main() {
     addTearDown(controller.dispose);
 
     await pumpApp(tester, controller);
-    await settle(tester); // 自检放行 → 自动进扫描页
+    await settle(tester); // Passing self-check automatically enters scanning.
 
     source.emit(sampleCandidate());
     await settle(tester);
     expect(controller.phase, SessionPhase.resultsAvailable);
     expect(find.text('NE101'), findsOneWidget);
-    expect(find.text('连接'), findsOneWidget);
+    expect(find.text(_zh.scanSelect), findsOneWidget);
     // v6: healthy rows fill the status/last-seen cells (idle badge, just now).
-    expect(find.text('空闲'), findsOneWidget);
-    expect(find.text('刚刚'), findsOneWidget);
+    expect(find.text(_zh.scanIdle), findsOneWidget);
+    expect(find.text(_zh.scanJustNow), findsOneWidget);
 
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
     expect(controller.phase, SessionPhase.choosingSections);
-    expect(find.text('NE101-AABBCC'), findsOneWidget); // 会话上下文条
-    expect(find.text('Wi-Fi 联网'), findsOneWidget); // 产品名节标签
-    expect(find.text('蜂窝网络 4G'), findsOneWidget);
-    expect(find.text('MQTT 数据推送'), findsOneWidget);
-    expect(find.text('从未配置'), findsOneWidget); // 右栏当前网络
-    expect(find.text('已连接'), findsOneWidget); // 上下文条徽章
+    expect(find.text('NE101-AABBCC'), findsOneWidget); // Session context bar.
+    expect(find.text(_zh.secWifi), findsOneWidget); // Product-facing section label.
+    expect(find.text(_zh.secCellular), findsOneWidget);
+    expect(find.text(_zh.secMqtt), findsOneWidget);
+    expect(find.text(_zh.capsNetworkNever), findsOneWidget); // Current network in the side panel.
+    expect(find.text(_zh.topbarConnected), findsOneWidget); // Context bar connection badge.
 
-    // v7：模块列表即入口，点 Wi-Fi 行直接进入该模块表单。
-    await tester.tap(find.text('Wi-Fi 联网'));
+    // The module list is the entry point; tapping Wi-Fi opens its form.
+    await tester.tap(find.text(_zh.secWifi));
     await settle(tester);
     expect(controller.phase, SessionPhase.editingConfig);
     expect(controller.editingSections, ['wifi']);
-    expect(find.text('返回模块选择'), findsOneWidget); // 模块页返回链接
-    expect(find.text('未填'), findsNothing); // 模块页没有列表行徽章
+    expect(find.text(_zh.cfgBackToModules), findsOneWidget); // Back link from the module form.
+    expect(find.text(_zh.cfgRowEmpty), findsNothing); // Module forms have no list-row badges.
   });
 
-  testWidgets('AP 行 web 模式：弹窗选「打开网页配置」→ 浏览器打开 → 保持面板 → 断开恢复', (tester) async {
+  testWidgets('AP web flow opens a browser, holds the link, and restores Wi-Fi on disconnect', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final joiner = FakeApJoiner();
@@ -167,23 +170,24 @@ void main() {
 
     // AP row connect warns about the Wi-Fi drop first: two choices now —
     // the in-app config entry is hidden, web is the shipped AP path.
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
-    expect(find.text('应用内配置'), findsNothing);
-    expect(find.text('打开网页配置'), findsOneWidget);
+    expect(find.text(_zh.scanApDialogConfigure), findsNothing);
+    expect(find.text(_zh.scanApDialogOpenWeb), findsOneWidget);
 
-    await tester.tap(find.text('打开网页配置'));
+    await tester.tap(find.text(_zh.scanApDialogOpenWeb));
     await settle(tester);
     expect(controller.phase, SessionPhase.webBrowsing);
     expect(openedUrls, [Uri.parse('http://192.168.1.1/')]);
 
-    // 连接页换成 web 保持面板：URL 可见 + 断开按钮。
-    expect(find.text('设备网页已打开'), findsOneWidget);
+    // The connection page becomes a web hold panel with URL and disconnect action.
+    expect(find.text(_zh.webHoldTitle), findsOneWidget);
     expect(find.text('http://192.168.1.1/'), findsOneWidget);
-    expect(find.text('断开并恢复 Wi-Fi'), findsOneWidget);
+    expect(find.text(_zh.webHoldDisconnect), findsOneWidget);
 
-    // 断开：恢复原网并回扫描循环，泵过扫描窗口收敛回空态（清扫定时器）。
-    await tester.tap(find.text('断开并恢复 Wi-Fi'));
+    // Disconnect restores Wi-Fi and resumes scanning; advance past the window to drain
+    // timers.
+    await tester.tap(find.text(_zh.webHoldDisconnect));
     await settle(tester);
     expect(controller.phase, SessionPhase.scanning);
     expect(joiner.restores, hasLength(1));
@@ -191,7 +195,7 @@ void main() {
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('AP 行 web 模式（内嵌）：join 后自动弹全屏控制台，卡片留三按钮', (tester) async {
+  testWidgets('AP embedded flow opens a full-screen console and retains three card actions', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final joiner = FakeApJoiner();
@@ -221,44 +225,44 @@ void main() {
     );
     await settle(tester);
 
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
-    await tester.tap(find.text('打开网页配置'));
+    await tester.tap(find.text(_zh.scanApDialogOpenWeb));
     await settle(tester);
     expect(controller.phase, SessionPhase.webBrowsing);
 
-    // 内嵌模式：join 后不再自动拉起浏览器，控制台自动弹全屏对话框
-    // （与 503 管理页同一 WebConsoleDialog：内嵌面 + URL + 关闭钮）。
+    // After joining, embedded mode opens the same full-screen WebConsoleDialog as
+    // NE503, with a URL and close action, without launching a browser.
     expect(openedUrls, isEmpty);
     expect(find.text('embed-console:192.168.1.1'), findsOneWidget);
-    // URL 出现两处：驻留卡片（Text）+ 对话框头部（SelectableText）。
+    // The URL appears in the hold card as Text and dialog header as SelectableText.
     expect(find.text('http://192.168.1.1/'), findsNWidgets(2));
 
-    // 关闭后驻留卡片：标题 + URL + 三按钮（管理页/浏览器/断开恢复），
-    // 内嵌面不在卡片里。
+    // Closing leaves a hold card with title, URL, and console/browser/disconnect
+    // actions. The embedded surface is confined to the dialog.
     await tester.tap(find.byIcon(Icons.close));
     await settle(tester);
     expect(find.text('embed-console:192.168.1.1'), findsNothing);
-    expect(find.text('设备网页已打开'), findsOneWidget);
+    expect(find.text(_zh.webHoldTitle), findsOneWidget);
     expect(find.text('http://192.168.1.1/'), findsOneWidget);
-    expect(find.text('管理页'), findsOneWidget);
-    expect(find.text('在浏览器中打开'), findsOneWidget);
-    expect(find.text('断开并恢复 Wi-Fi'), findsOneWidget);
+    expect(find.text(_zh.scanOpenConsole), findsOneWidget);
+    expect(find.text(_zh.webHoldOpenBrowser), findsOneWidget);
+    expect(find.text(_zh.webHoldDisconnect), findsOneWidget);
 
-    // 管理页按钮重新打开同一对话框。
-    await tester.tap(find.text('管理页'));
+    // The management action reopens the same dialog.
+    await tester.tap(find.text(_zh.scanOpenConsole));
     await settle(tester);
     expect(find.text('embed-console:192.168.1.1'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.close));
     await settle(tester);
 
-    // 浏览器兜底变成手动动作。
-    await tester.tap(find.text('在浏览器中打开'));
+    // Browser fallback is an explicit user action.
+    await tester.tap(find.text(_zh.webHoldOpenBrowser));
     await settle(tester);
     expect(openedUrls, [Uri.parse('http://192.168.1.1/')]);
 
-    // 断开恢复链与浏览器路径共用（第 ④ 步回归的自动化部分）。
-    await tester.tap(find.text('断开并恢复 Wi-Fi'));
+    // Disconnect and restore share the browser-mode cleanup path.
+    await tester.tap(find.text(_zh.webHoldDisconnect));
     await settle(tester);
     expect(controller.phase, SessionPhase.scanning);
     expect(joiner.restores, hasLength(1));
@@ -266,7 +270,7 @@ void main() {
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('应用内配置入口隐藏后 CT-Prov 链仍可达（回归）', (tester) async {
+  testWidgets('hidden in-app provisioning entry leaves the CT-Prov flow reachable', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final joiner = FakeApJoiner();
@@ -296,16 +300,16 @@ void main() {
     await controller.selectCandidate(candidate, viaWeb: false);
     await settle(tester);
 
-    // 不开网页，正常读到能力进入模块列表。
+    // Capabilities load normally into the module list without opening a web page.
     expect(controller.phase, SessionPhase.choosingSections);
     expect(controller.webPageUrl, isNull);
-    // 模块页打开结束（无悬挂扫描窗口）。
-    await tester.tap(find.text('Wi-Fi 联网'));
+    // Finish with a module form open and no pending scan window.
+    await tester.tap(find.text(_zh.secWifi));
     await settle(tester);
     expect(controller.phase, SessionPhase.editingConfig);
   });
 
-  testWidgets('忙候选显示忙徽章且不可选择', (tester) async {
+  testWidgets('busy candidates show a badge and cannot connect', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -319,21 +323,22 @@ void main() {
     source.emit(sampleCandidate(busy: true));
     await settle(tester);
     expect(controller.phase, SessionPhase.resultsAvailable);
-    expect(find.text('忙'), findsOneWidget);
+    expect(find.text(_zh.scanBusy), findsOneWidget);
 
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
-    // 忙设备不得进入连接链（§4.2.2）。
+    // Busy devices must not enter the connection sequence (protocol section 4.2.2).
     expect(controller.phase, SessionPhase.resultsAvailable);
 
-    // 结果页有 3s 清扫定时器（时效标注重绘）：重扫并泵过窗口收敛回空态。
-    await tester.tap(find.text('重新扫描'));
+    // Results retain a three-second age sweep; rescan and advance to empty to drain
+    // timers.
+    await tester.tap(find.text(_zh.scanRescan));
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('CT-Disc-only 候选显示通道与暂不支持连接（M5）', (tester) async {
+  testWidgets('CT-Disc-only candidate without endpoint has no connection action', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -344,8 +349,8 @@ void main() {
     await pumpApp(tester, controller);
     await settle(tester);
 
-    // AP-only 行已可连接（softAP 连接链，见断网提示用例）；暂不支持
-    // 归属于 CT-Disc-only 行——NE301 Web API 传输面尚未落地。
+    // AP-only rows can connect through softAP. Only CT-Disc rows without a supported
+    // web endpoint lack a connection path.
     source.emit(
       sampleCandidate(
         candidateId: 'ctdisc:BBC6DC@Ethernet',
@@ -357,18 +362,18 @@ void main() {
     // Row present with the CT-Disc channel chip, but no connect offer.
     expect(find.text('NE301'), findsOneWidget);
     expect(find.text('CT-Disc'), findsWidgets);
-    expect(find.text('暂不支持连接'), findsOneWidget);
-    expect(find.text('连接'), findsNothing);
+    expect(find.text(_zh.scanChannelPending), findsOneWidget);
+    expect(find.text(_zh.scanSelect), findsNothing);
 
-    // 结果页保持 3s 清扫定时器（同忙候选用例）：重扫清空注册表后
-    // 泵过扫描窗口收敛回空态，无悬挂定时器。
-    await tester.tap(find.text('重新扫描'));
+    // Rescan clears the registry; advance past the scan window to drain result sweep
+    // timers.
+    await tester.tap(find.text(_zh.scanRescan));
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('CT-Disc 行带 host：显示 IP 且连接按钮打开内嵌控制台', (tester) async {
+  testWidgets('CT-Disc host shows its IP and opens the embedded console', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(
@@ -383,7 +388,7 @@ void main() {
     await pumpApp(tester, controller, hostProbe: (_, __) async => true);
     await settle(tester);
 
-    // 信标带 ip 的 CT-Disc 行（NE503）：候选携带 LAN 地址。
+    // An NE503 CT-Disc beacon with an IP supplies a LAN endpoint.
     source.emit(
       sampleCandidate(
         candidateId: 'ctdisc:AABBCC@Ethernet',
@@ -394,30 +399,30 @@ void main() {
     await settle(tester);
     expect(controller.phase, SessionPhase.resultsAvailable);
 
-    // 行内：标识行 = MAC 后缀 · IP；按钮与其余行同用「连接」动词。
+    // The identity row shows MAC suffix and IP; its action uses the same Connect label.
     expect(find.text('NE503'), findsOneWidget);
     expect(find.text('AABBCC · 192.168.93.72'), findsOneWidget);
-    expect(find.text('暂不支持连接'), findsNothing);
-    expect(find.text('连接'), findsOneWidget);
+    expect(find.text(_zh.scanChannelPending), findsNothing);
+    expect(find.text(_zh.scanSelect), findsOneWidget);
 
-    // 连接：全屏对话框内嵌设备控制台（https 固定 443 入口）。
-    await tester.tap(find.text('连接'));
+    // Connect opens the embedded console in a full-screen dialog over HTTPS port 443.
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
     expect(find.text('embed-console:192.168.93.72'), findsOneWidget);
     expect(find.text('https://192.168.93.72/'), findsOneWidget);
 
-    // 关闭回到列表；随后按清扫节奏收敛回空态（无悬挂定时器）。
+    // Close returns to the list; advance to empty so no timers remain.
     await tester.tap(find.byIcon(Icons.close));
     await settle(tester);
     expect(find.text('embed-console:192.168.93.72'), findsNothing);
 
-    await tester.tap(find.text('重新扫描'));
+    await tester.tap(find.text(_zh.scanRescan));
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('503 连接探测不通：无响应面板 + 浏览器兜底 + 重试恢复', (tester) async {
+  testWidgets('unreachable NE503 offers browser fallback and retry recovery', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final openedUrls = <Uri>[];
@@ -451,39 +456,39 @@ void main() {
     );
     await settle(tester);
 
-    // 探测不通：不进内嵌面，给无响应面板（标题 / 正文含 IP / 重试 / 浏览器）。
-    await tester.tap(find.text('连接'));
+    // A failed probe shows the no-response panel with IP, retry, and browser fallback.
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
     expect(find.text('embed-console:192.168.93.72'), findsNothing);
-    expect(find.text('设备无响应'), findsOneWidget);
+    expect(find.text(_zh.webConsoleProbeTitle), findsOneWidget);
     expect(
-      find.text('无法通过网络访问 192.168.93.72，请确认设备在线且本机可达后重试。'),
+      find.text(_zh.webConsoleProbeBody('192.168.93.72')),
       findsOneWidget,
     );
-    expect(find.text('重试'), findsOneWidget);
-    expect(find.text('在浏览器中打开'), findsOneWidget);
+    expect(find.text(_zh.webConsoleRetry), findsOneWidget);
+    expect(find.text(_zh.webHoldOpenBrowser), findsOneWidget);
 
-    // 浏览器兜底：走注入的 opener，收到同一个 https 入口。
-    await tester.tap(find.text('在浏览器中打开'));
+    // The injected browser opener receives the same HTTPS endpoint.
+    await tester.tap(find.text(_zh.webHoldOpenBrowser));
     await settle(tester);
     expect(openedUrls, [Uri.parse('https://192.168.93.72/')]);
 
-    // 重试 = 关闭重开：探测恢复后进入内嵌控制台。
+    // Retry closes and reopens; a recovered probe enters the embedded console.
     reachable = true;
-    await tester.tap(find.text('重试'));
+    await tester.tap(find.text(_zh.webConsoleRetry));
     await settle(tester);
-    expect(find.text('设备无响应'), findsNothing);
+    expect(find.text(_zh.webConsoleProbeTitle), findsNothing);
     expect(find.text('embed-console:192.168.93.72'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.close));
     await settle(tester);
-    await tester.tap(find.text('重新扫描'));
+    await tester.tap(find.text(_zh.scanRescan));
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('M5 结果表表头过滤：设备栏选型号、通道栏选通道、全部恢复', (tester) async {
+  testWidgets('table model and channel filters compose and can be reset', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -510,14 +515,14 @@ void main() {
       ).copyWith(channels: const {DiscoveryChannel.accessPoint}),
     );
     await settle(tester);
-    // 无过滤：三行齐全，无匹配徽章。
+    // Without filters, all three rows appear and no match badge is shown.
     expect(find.text('AAA001'), findsOneWidget);
     expect(find.text('AAA002'), findsOneWidget);
     expect(find.text('BBB003'), findsOneWidget);
-    expect(find.text('匹配 1/3'), findsNothing);
+    expect(find.text(_zh.scanFilterCount(1, 3)), findsNothing);
 
-    // 设备栏（列头下拉）选 NE301：菜单浮层在页面内容之后，同名行文本
-    // 取 .last 命中菜单项。
+    // Select NE301 from the column menu; .last picks the overlay item rather than the
+    // existing row label.
     await tester.tap(find.byKey(const Key('scan-model-filter')));
     await settle(tester);
     await tester.tap(find.text('NE301').last);
@@ -525,62 +530,62 @@ void main() {
     expect(find.text('AAA001'), findsNothing);
     expect(find.text('AAA002'), findsOneWidget);
     expect(find.text('BBB003'), findsOneWidget);
-    expect(find.text('匹配 2/3'), findsOneWidget);
+    expect(find.text(_zh.scanFilterCount(2, 3)), findsOneWidget);
 
-    // 通道栏选 AP：两道过滤叠加，只剩走 AP 通道的那行。
+    // Adding the AP channel filter leaves only the row matching both filters.
     await tester.tap(find.byKey(const Key('scan-channel-filter')));
     await settle(tester);
     await tester.tap(find.text('AP').last);
     await settle(tester);
     expect(find.text('BBB003'), findsOneWidget);
     expect(find.text('AAA002'), findsNothing);
-    expect(find.text('匹配 1/3'), findsOneWidget);
+    expect(find.text(_zh.scanFilterCount(1, 3)), findsOneWidget);
 
-    // 设备栏回到「全部型号」：型号过滤解除，通道过滤仍限定 AP。
+    // Reset the model filter; the AP channel filter remains active.
     await tester.tap(find.byKey(const Key('scan-model-filter')));
     await settle(tester);
-    await tester.tap(find.text('全部型号'));
+    await tester.tap(find.text(_zh.scanFilterAllModels));
     await settle(tester);
     expect(find.text('AAA001'), findsNothing);
     expect(find.text('AAA002'), findsNothing);
     expect(find.text('BBB003'), findsOneWidget);
-    expect(find.text('匹配 1/3'), findsOneWidget);
+    expect(find.text(_zh.scanFilterCount(1, 3)), findsOneWidget);
 
-    // 叠加无命中组合（NE101 × AP）：空匹配行 + 0 匹配徽章。
+    // NE101 and AP have no intersection: show an empty row and zero-match badge.
     await tester.tap(find.byKey(const Key('scan-model-filter')));
     await settle(tester);
     await tester.tap(find.text('NE101').last);
     await settle(tester);
-    expect(find.text('没有匹配的设备'), findsOneWidget);
-    expect(find.text('匹配 0/3'), findsOneWidget);
+    expect(find.text(_zh.scanNoMatch), findsOneWidget);
+    expect(find.text(_zh.scanFilterCount(0, 3)), findsOneWidget);
 
-    // 通道栏回到「全部通道」：通道过滤解除，型号过滤仍在。
+    // Reset the channel filter while retaining the model filter.
     await tester.tap(find.byKey(const Key('scan-channel-filter')));
     await settle(tester);
-    await tester.tap(find.text('全部通道'));
+    await tester.tap(find.text(_zh.scanFilterAllChannels));
     await settle(tester);
     expect(find.text('AAA001'), findsOneWidget);
     expect(find.text('BBB003'), findsNothing);
-    expect(find.text('匹配 1/3'), findsOneWidget);
+    expect(find.text(_zh.scanFilterCount(1, 3)), findsOneWidget);
 
-    // 设备栏回到「全部型号」：全量恢复，徽章消失。
+    // Reset the model filter too; all rows return and the badge disappears.
     await tester.tap(find.byKey(const Key('scan-model-filter')));
     await settle(tester);
-    await tester.tap(find.text('全部型号'));
+    await tester.tap(find.text(_zh.scanFilterAllModels));
     await settle(tester);
     expect(find.text('AAA001'), findsOneWidget);
     expect(find.text('AAA002'), findsOneWidget);
     expect(find.text('BBB003'), findsOneWidget);
-    expect(find.text('匹配 1/3'), findsNothing);
+    expect(find.text(_zh.scanFilterCount(1, 3)), findsNothing);
 
-    // 收尾：清扫定时器停表（同忙候选用例配方）。
-    await tester.tap(find.text('重新扫描'));
+    // Stop the sweep timer with the same rescan/timeout cleanup as the busy test.
+    await tester.tap(find.text(_zh.scanRescan));
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('M5 结果表分页：每页 8 行，翻页浏览，扫码聚焦自动跳页', (tester) async {
+  testWidgets('table pagination has eight rows and QR focus selects the target page', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -595,68 +600,69 @@ void main() {
       source.emit(
         sampleCandidate(
           candidateId: 'ble:$i',
-          macSuffix: 'AAA00$i', // AAA001..AAA009（注册表按到达序）
+          macSuffix: 'AAA00$i', // AAA001..AAA009 in registry arrival order.
         ),
       );
     }
     await settle(tester);
-    // 第 1 页：前 8 行 + 分页器；第 9 行不在页内。
+    // Page one shows eight rows and pagination; row nine is on the next page.
     expect(find.text('AAA008'), findsOneWidget);
     expect(find.text('AAA009'), findsNothing);
-    expect(find.text('第 1/2 页'), findsOneWidget);
+    expect(find.text(_zh.scanPageInfo(1, 2)), findsOneWidget);
 
-    await tester.tap(find.text('下一页'));
+    await tester.tap(find.text(_zh.scanNextPage));
     await settle(tester);
     expect(find.text('AAA001'), findsNothing);
     expect(find.text('AAA009'), findsOneWidget);
-    expect(find.text('第 2/2 页'), findsOneWidget);
+    expect(find.text(_zh.scanPageInfo(2, 2)), findsOneWidget);
 
-    // 扫码聚焦第 1 页的行：页码自动跳回所在页（聚焦行不得藏在页后）。
+    // QR focus returns to the page containing the target so the highlighted row stays
+    // visible.
     controller.focusQrCandidate('AAA001');
     await settle(tester);
     expect(find.text('AAA001'), findsOneWidget);
-    expect(find.text('第 1/2 页'), findsOneWidget);
+    expect(find.text(_zh.scanPageInfo(1, 2)), findsOneWidget);
 
-    // 收尾：清扫定时器停表。
-    await tester.tap(find.text('重新扫描'));
+    // Drain the sweep timer before finishing.
+    await tester.tap(find.text(_zh.scanRescan));
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('M5 扫码入口收敛：空态面板按钮与结果表脚注，无钉底长条', (tester) async {
+  testWidgets('QR entry lives in the empty panel or results footer', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
     addTearDown(source.close);
     addTearDown(device.close);
-    // 结束在 scanning（指引打开、扫描定时器常驻）：测试体内同步 dispose，
-    // 不再挂 addTearDown 的二次 dispose。
+    // Finish in scanning with the guide open; dispose synchronously in the test body
+    // without a second addTearDown disposal.
 
     await pumpApp(tester, controller);
     await settle(tester);
-    // 有结果：入口是表格下方的轻量脚注（问题文案 + ghost 按钮）。
+    // With results, QR entry is a lightweight footer prompt and ghost button.
     source.emit(sampleCandidate());
     await settle(tester);
-    expect(find.text('未发现您的设备？'), findsOneWidget); // 脚注问句
-    expect(find.text('扫码添加'), findsOneWidget); // 脚注按钮
+    expect(find.text(_zh.noHit), findsOneWidget); // Footer prompt.
+    expect(find.text(_zh.btnQrAddShort), findsOneWidget); // Footer action.
 
-    // 空态：入口收进空态面板（按钮在面板内），无重复脚注。
-    await tester.tap(find.text('重新扫描'));
+    // In the empty state, QR entry moves inside the panel without a duplicate footer.
+    await tester.tap(find.text(_zh.scanRescan));
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
-    expect(find.text('扫码添加'), findsOneWidget);
-    expect(find.text('未发现您的设备？'), findsNothing); // 无第二个问句
+    expect(find.text(_zh.btnQrAddShort), findsOneWidget);
+    expect(find.text(_zh.noHit), findsNothing); // No duplicate footer prompt.
 
-    // 空态按钮同样能打开扫码指引（后台持续重开扫描）。
-    await tester.tap(find.text('扫码添加'));
+    // The empty-state action opens the guide while background scanning restarts.
+    await tester.tap(find.text(_zh.btnQrAddShort));
     await settle(tester);
     expect(controller.phase, SessionPhase.scanning);
     controller.dispose();
   });
 
-  testWidgets('连接失败：错误卡展示原因并可返回设备列表', (tester) async {
+  testWidgets('connection failure shows its reason and returns to the retained device list', (tester) async {
     final source = FakeSource();
     final controller = ProvisioningController(
       environmentProbe: readyProbe(),
@@ -673,57 +679,59 @@ void main() {
 
     source.emit(sampleCandidate());
     await settle(tester);
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
     expect(controller.phase, SessionPhase.connectionError);
-    expect(find.text('连接未完成'), findsOneWidget);
+    expect(find.text(_zh.connectErrorTitle), findsOneWidget);
     expect(
       find.textContaining('gatt link gone'),
       findsOneWidget,
-    ); // 诊断串原样展示（含异常前缀）
+    ); // Diagnostic detail includes the exception prefix unchanged.
 
-    await tester.tap(find.text('返回设备列表'));
+    await tester.tap(find.text(_zh.connectBackToList));
     await settle(tester);
     expect(controller.phase, SessionPhase.resultsAvailable);
-    expect(find.text('NE101'), findsOneWidget); // 候选保留可直接重试
+    expect(find.text('NE101'), findsOneWidget); // Candidates remain available for immediate retry.
 
-    // 结果页有 3s 清扫定时器（时效标注重绘）：重扫并泵过窗口收敛回空态。
-    await tester.tap(find.text('重新扫描'));
+    // Results retain a three-second age sweep; rescan and advance to empty to drain
+    // timers.
+    await tester.tap(find.text(_zh.scanRescan));
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('扫描超时进入空态页并可重扫', (tester) async {
+  testWidgets('scan timeout enters the empty page and allows rescan', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
-    // 用默认 20s 扫描窗：泵快进触发超时；重扫后小步泵进，避免窗口再烧穿。
+    // Use the default 20-second scan window. Advance to timeout, then pump small steps
+    // after rescan to avoid another timeout.
     final controller = wiredController(source, device);
     addTearDown(source.close);
     addTearDown(device.close);
     addTearDown(controller.dispose);
 
     await pumpApp(tester, controller);
-    await settle(tester); // 进入扫描
-    // M5：雷达态不再常驻扫码条（原钉底长条太突兀）——扫码入口收敛到
-    // 空态面板按钮与结果表脚注。
-    expect(find.text('未发现您的设备？'), findsNothing);
-    await tester.pump(const Duration(seconds: 21)); // 超时触发
+    await settle(tester); // Enter scanning.
+    // The radar has no persistent QR bar. QR entry belongs to the empty panel or
+    // results footer.
+    expect(find.text(_zh.noHit), findsNothing);
+    await tester.pump(const Duration(seconds: 21)); // Trigger scan timeout.
 
     expect(controller.phase, SessionPhase.scanEmpty);
-    expect(find.text('未发现您的设备'), findsOneWidget); // 空态页标题
-    expect(find.textContaining('附近没有发现可配置设备'), findsOneWidget);
+    expect(find.text(_zh.emptyTitle), findsOneWidget); // Empty-state title.
+    expect(find.textContaining(_zh.emptyHint), findsOneWidget);
 
-    await tester.tap(find.text('重新扫描'));
-    await tester.pump(const Duration(milliseconds: 16)); // 微任务收敛即扫描中
+    await tester.tap(find.text(_zh.scanRescan));
+    await tester.pump(const Duration(milliseconds: 16)); // Flush microtasks into scanning.
     expect(controller.phase, SessionPhase.scanning);
 
-    // 无候选则二次超时仍收敛回空态（也保证测试收尾无挂起定时器）。
+    // Without candidates, another timeout returns to empty and drains pending timers.
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('空态提示进扫码指引：指引保持打开且后台持续重开扫描', (tester) async {
+  testWidgets('QR guide stays open while background scans restart', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -738,22 +746,23 @@ void main() {
     expect(controller.phase, SessionPhase.scanEmpty);
     // v7c: empty result stays on this page — inline no-devices hint,
     // QR entry at the bottom.
-    expect(find.text('未发现您的设备'), findsOneWidget);
-    expect(find.textContaining('附近没有发现可配置设备'), findsOneWidget);
+    expect(find.text(_zh.emptyTitle), findsOneWidget);
+    expect(find.textContaining(_zh.emptyHint), findsOneWidget);
 
-    await tester.tap(find.text('扫码添加'));
-    await settle(tester); // post-frame 重扫：scanEmpty → cleaning → scanning
+    await tester.tap(find.text(_zh.btnQrAddShort));
+    await settle(tester); // Post-frame rescan: scanEmpty -> cleaning -> scanning.
     expect(controller.phase, SessionPhase.scanning);
-    // 回归：cleaning 相位不得把指引弹回（此前一帧闪退，点击看似无反应）。
-    expect(find.text('唤醒设备'), findsNWidgets(2)); // 步骤头 + 卡片标题
+    // Regression: cleaning must not dismiss the guide after one frame and make the
+    // action appear unresponsive.
+    expect(find.text(_zh.qrStep1), findsNWidgets(2)); // Step heading and card title.
 
-    // 指引打开期间窗口再次烧穿 → 自动重开扫描（设备唤醒晚也不悬停）。
+    // Timeout while the guide is open restarts scanning, allowing late device wake-up.
     await tester.pump(const Duration(seconds: 21));
     await settle(tester, 2);
     expect(controller.phase, SessionPhase.scanning);
-    expect(find.text('唤醒设备'), findsNWidgets(2)); // 步骤头 + 卡片标题
+    expect(find.text(_zh.qrStep1), findsNWidgets(2)); // Step heading and card title.
 
-    // 结束在 scanning：扫描/清扫定时器仍挂着，测试体内同步 dispose。
+    // Finish in scanning; dispose synchronously while scan and sweep timers are active.
     controller.dispose();
   });
 
@@ -771,12 +780,12 @@ void main() {
     await settle(tester);
     source.emit(sampleCandidate());
     await settle(tester);
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
     expect(controller.phase, SessionPhase.choosingSections);
     // §13.3 Ethernet: readonly row plus the PoE power attribute badge.
-    expect(find.text('以太网'), findsOneWidget); // 产品名节标签
-    expect(find.text('PoE 供电'), findsOneWidget);
+    expect(find.text(_zh.secEthernet), findsOneWidget); // Product-facing section label.
+    expect(find.text(_zh.capsPoePower), findsOneWidget);
   });
 
   testWidgets('ne301 firmware shape: ethernet form takes a static IP', (
@@ -793,22 +802,22 @@ void main() {
     await settle(tester);
     source.emit(sampleCandidate());
     await settle(tester);
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
     expect(controller.phase, SessionPhase.choosingSections);
-    expect(find.text('以太网'), findsOneWidget);
+    expect(find.text(_zh.secEthernet), findsOneWidget);
 
     // The firmware declares its Ethernet node configurable: the row opens a
     // form instead of the read-only note.
-    await tester.tap(find.text('以太网'));
+    await tester.tap(find.text(_zh.secEthernet));
     await settle(tester);
     expect(controller.phase, SessionPhase.editingConfig);
     expect(controller.editingSections, ['ethernet']);
-    expect(find.text('IP 方式'), findsOneWidget);
-    expect(find.text('静态 IP 地址'), findsOneWidget);
-    expect(find.text('网关'), findsOneWidget);
-    expect(find.text('子网掩码'), findsOneWidget);
-    expect(find.text('以太网由设备自动获取地址，无需配置字段'), findsNothing);
+    expect(find.text(_zh.formFieldIpMode), findsOneWidget);
+    expect(find.text(_zh.formFieldIp), findsOneWidget);
+    expect(find.text(_zh.formFieldGateway), findsOneWidget);
+    expect(find.text(_zh.formFieldNetmask), findsOneWidget);
+    expect(find.text(_zh.formEthernetNote), findsNothing);
     expect(find.byType(DropdownButtonFormField<String>), findsOneWidget);
 
     // The form shows the three address fields whatever the mode, and it
@@ -830,9 +839,9 @@ void main() {
     await tester.enterText(addresses.at(2), '255.255.255.0');
     await tester.pump();
 
-    await tester.ensureVisible(find.text('下发配置'));
+    await tester.ensureVisible(find.text(_zh.formSubmit));
     await tester.pump();
-    await tester.tap(find.text('下发配置'));
+    await tester.tap(find.text(_zh.formSubmit));
     await settle(tester);
     expect(controller.phase, SessionPhase.completed);
     expect(device.lastConfigSet, {
@@ -859,12 +868,12 @@ void main() {
       await settle(tester);
       source.emit(sampleCandidate());
       await settle(tester);
-      await tester.tap(find.text('连接'));
+      await tester.tap(find.text(_zh.scanSelect));
       await settle(tester);
       expect(controller.phase, SessionPhase.choosingSections);
 
       // v7: open the wifi module directly from the list.
-      await tester.tap(find.text('Wi-Fi 联网'));
+      await tester.tap(find.text(_zh.secWifi));
       await settle(tester);
       expect(controller.phase, SessionPhase.editingConfig);
 
@@ -875,25 +884,25 @@ void main() {
       // Type a password, submit.
       await tester.enterText(find.byType(TextField).at(1), 'example-password');
       await tester.pump();
-      await tester.ensureVisible(find.text('下发配置'));
+      await tester.ensureVisible(find.text(_zh.formSubmit));
       await tester.pump();
-      await tester.tap(find.text('下发配置'));
+      await tester.tap(find.text(_zh.formSubmit));
       await settle(tester);
 
       // Result page: stored list + apply hint + next-device primary.
       expect(controller.phase, SessionPhase.completed);
-      expect(find.text('已保存 1 项配置'), findsOneWidget);
-      expect(find.text('Wi-Fi 联网'), findsOneWidget);
-      expect(find.text('配置将在网络重连后生效'), findsOneWidget);
+      expect(find.text(_zh.resultStoredCount(1)), findsOneWidget);
+      expect(find.text(_zh.secWifi), findsOneWidget);
+      expect(find.text(_zh.resultApplyReconnect), findsOneWidget);
       // v7d: explicit identity block + copy/export beside the primary.
-      expect(find.text('序列号'), findsOneWidget);
+      expect(find.text(_zh.resultSerialLabel), findsOneWidget);
       expect(find.text('NL24Q4001234'), findsOneWidget);
-      expect(find.text('完成时间'), findsOneWidget);
-      expect(find.text('配置下一台设备'), findsOneWidget);
-      expect(find.text('复制配置结果'), findsOneWidget);
-      expect(find.text('导出记录'), findsOneWidget);
+      expect(find.text(_zh.resultAppliedAtLabel), findsOneWidget);
+      expect(find.text(_zh.resultNextDevice), findsOneWidget);
+      expect(find.text(_zh.btnCopyResult), findsOneWidget);
+      expect(find.text(_zh.btnExportReceipt), findsOneWidget);
 
-      await tester.tap(find.text('配置下一台设备'));
+      await tester.tap(find.text(_zh.resultNextDevice));
       await settle(tester);
       expect(controller.phase, SessionPhase.scanning);
       // Pump past the scan window to converge back to empty (also guarantees
@@ -917,32 +926,32 @@ void main() {
       await settle(tester);
       source.emit(sampleCandidate());
       await settle(tester);
-      await tester.tap(find.text('连接'));
+      await tester.tap(find.text(_zh.scanSelect));
       await settle(tester);
       expect(controller.phase, SessionPhase.choosingSections);
 
       // Open wifi, type a password — the entry must survive every move.
-      await tester.tap(find.text('Wi-Fi 联网'));
+      await tester.tap(find.text(_zh.secWifi));
       await settle(tester);
       expect(controller.phase, SessionPhase.editingConfig);
       await tester.enterText(find.byType(TextField).at(1), 'keep-me');
 
       // Back to the module list: wifi row shows progress, others stay empty.
-      await tester.tap(find.text('返回模块选择'));
+      await tester.tap(find.text(_zh.cfgBackToModules));
       await settle(tester);
       // Prefilled ssid + typed password both count as content.
-      expect(find.text('已填 2 项'), findsOneWidget);
-      expect(find.text('未填'), findsNWidgets(2)); // cellular + mqtt
+      expect(find.text(_zh.cfgRowFilled(2)), findsOneWidget);
+      expect(find.text(_zh.cfgRowEmpty), findsNWidgets(2)); // cellular + mqtt
       // The side rail answers "what ships": one module opened so far.
-      expect(find.text('1 项待下发'), findsOneWidget);
+      expect(find.text(_zh.cfgDeliverCount(1)), findsOneWidget);
 
       // Open cellular: the round grows in capability order (wifi first).
-      await tester.tap(find.text('蜂窝网络 4G'));
+      await tester.tap(find.text(_zh.secCellular));
       await settle(tester);
       expect(controller.editingSections, ['wifi', 'cellular']);
       expect((controller.drafts['wifi'] as WifiSection).password, 'keep-me');
-      expect(find.text('返回模块选择'), findsOneWidget);
-      expect(find.text('2 项待下发'), findsOneWidget);
+      expect(find.text(_zh.cfgBackToModules), findsOneWidget);
+      expect(find.text(_zh.cfgDeliverCount(2)), findsOneWidget);
     },
   );
 
@@ -960,29 +969,29 @@ void main() {
       await settle(tester);
       source.emit(sampleCandidate());
       await settle(tester);
-      await tester.tap(find.text('连接'));
+      await tester.tap(find.text(_zh.scanSelect));
       await settle(tester);
 
       // v7: open the wifi module directly from the list.
-      await tester.tap(find.text('Wi-Fi 联网'));
+      await tester.tap(find.text(_zh.secWifi));
       await settle(tester);
 
       await tester.enterText(find.byType(TextField).at(1), 'example-password');
       await tester.pump();
-      await tester.ensureVisible(find.text('下发配置'));
+      await tester.ensureVisible(find.text(_zh.formSubmit));
       await tester.pump();
-      await tester.tap(find.text('下发配置'));
+      await tester.tap(find.text(_zh.formSubmit));
       await settle(tester);
 
       expect(controller.phase, SessionPhase.operationError);
-      expect(find.text('下发被拒，已保留所填内容'), findsOneWidget);
+      expect(find.text(_zh.formErrorTitle), findsOneWidget);
       expect(find.textContaining('FIELD_NOT_SUPPORTED'), findsOneWidget);
 
-      // The earlier ensureVisible(下发配置) scroll leaves the banner above the
+      // The earlier ensureVisible on the delivery action leaves the banner above the
       // fold — scroll back to it before tapping.
-      await tester.ensureVisible(find.text('返回编辑'));
+      await tester.ensureVisible(find.text(_zh.formBackToEdit));
       await tester.pump();
-      await tester.tap(find.text('返回编辑'));
+      await tester.tap(find.text(_zh.formBackToEdit));
       await settle(tester);
       expect(controller.phase, SessionPhase.editingConfig);
       // Entries preserved: prefilled ssid + typed password still in the draft.
@@ -1006,23 +1015,23 @@ void main() {
     await settle(tester);
     source.emit(sampleCandidate());
     await settle(tester);
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
 
     // v7: open the wifi module directly from the list.
-    await tester.tap(find.text('Wi-Fi 联网'));
+    await tester.tap(find.text(_zh.secWifi));
     await settle(tester);
 
-    await tester.ensureVisible(find.text('扫描网络'));
+    await tester.ensureVisible(find.text(_zh.formScanNetworks));
     await tester.pump();
-    await tester.tap(find.text('扫描网络'));
+    await tester.tap(find.text(_zh.formScanNetworks));
     await settle(tester);
     expect(controller.scanItems, hasLength(2)); // Office-2.4G + CT-HaLow
 
     // Cursor paging: page-2 entry appears.
-    await tester.ensureVisible(find.text('加载更多'));
+    await tester.ensureVisible(find.text(_zh.formLoadMore));
     await tester.pump();
-    await tester.tap(find.text('加载更多'));
+    await tester.tap(find.text(_zh.formLoadMore));
     await settle(tester);
     expect(controller.scanItems, hasLength(3));
 
@@ -1053,7 +1062,7 @@ void main() {
     expect(controller.phase, SessionPhase.selfChecking);
     // v6 walk: first row mid-check (spinner + checking), later rows queued.
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.text('等待检测'), findsNWidgets(2));
+    expect(find.text(_zh.selfcheckQueued), findsNWidgets(2));
     // v7d: the pause control appears only with the countdown — during the
     // walk there is nothing to pause yet.
     expect(find.byIcon(Icons.pause_circle_outline), findsNothing);
@@ -1063,24 +1072,24 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     // Round-2 A1: big countdown digits plus the suffix hint — unmissable.
     expect(find.text('5'), findsOneWidget);
-    expect(find.text('秒后自动进入扫描'), findsOneWidget);
+    expect(find.text(_zh.selfcheckCountdownHint), findsOneWidget);
     // v6: the stay button is gone — v7d replaces click-anywhere with the
     // explicit pause button beside the digits.
-    expect(find.text('停留本页'), findsNothing);
+    expect(find.text(_zh.btnStay), findsNothing);
     expect(find.byIcon(Icons.pause_circle_outline), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.pause_circle_outline));
     await settle(tester);
     expect(controller.selfCheckCountdown, isNull);
     expect(controller.selfCheckHeld, isTrue);
-    expect(find.textContaining('已停留本页'), findsOneWidget);
+    expect(find.textContaining(_zh.selfcheckHeld), findsOneWidget);
 
-    await tester.ensureVisible(find.text('立即进入扫描'));
+    await tester.ensureVisible(find.text(_zh.btnScanNow));
     await tester.pump();
-    await tester.tap(find.text('立即进入扫描'));
+    await tester.tap(find.text(_zh.btnScanNow));
     await settle(tester);
     expect(controller.phase, SessionPhase.scanning);
-    // 泵过扫描窗口收敛回空态，保证收尾无挂起定时器。
+    // Advance past the scan window to empty so no timers remain.
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
@@ -1126,15 +1135,15 @@ void main() {
     await settle(tester); // Self-check passed -> scanning.
 
     // Hop to the history page from the sidebar.
-    await tester.tap(find.text('历史会话'));
+    await tester.tap(find.text(_zh.navHistory));
     await settle(tester);
-    expect(find.textContaining('暂无记录'), findsOneWidget);
+    expect(find.textContaining(_zh.histEmpty), findsOneWidget);
     // v7d: the scope is part of the contract — run-scope badge, lifecycle
     // hint, and export disabled while there is nothing to export.
-    expect(find.text('本次运行记录'), findsOneWidget);
-    expect(find.textContaining('关闭应用后清空'), findsOneWidget);
+    expect(find.text(_zh.histRunScope), findsOneWidget);
+    expect(find.textContaining(_zh.histSub), findsOneWidget);
     expect(
-      tester.widget<NLButton>(find.widgetWithText(NLButton, '导出记录')).onPressed,
+      tester.widget<NLButton>(find.widgetWithText(NLButton, _zh.btnExportReceipt)).onPressed,
       isNull,
     );
 
@@ -1142,15 +1151,15 @@ void main() {
     // scanEmpty, but the shell must keep the manual page selection.
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
-    expect(find.textContaining('暂无记录'), findsOneWidget); // still history
+    expect(find.textContaining(_zh.histEmpty), findsOneWidget); // Still history.
 
     // Back to the scan destination: the empty page shows up.
-    await tester.tap(find.text('扫描设备'));
+    await tester.tap(find.text(_zh.navScan));
     await settle(tester);
-    expect(find.text('未发现您的设备'), findsOneWidget);
+    expect(find.text(_zh.emptyTitle), findsOneWidget);
   });
 
-  testWidgets('§13.1 NIC picker: 设置页切换，扫描卡标签跟随重绑结果', (tester) async {
+  testWidgets('NIC settings toggle updates scan-card membership labels', (tester) async {
     // A real ct-disc child behind a microtask-only socket: widget tests
     // run under a fake clock, so the rebind's stop/start cycle must not
     // touch real OS sockets (see _FakeDgramSocket).
@@ -1176,20 +1185,20 @@ void main() {
     addTearDown(ctSource.stop);
 
     await pumpApp(tester, controller);
-    await settle(tester); // 自检放行 → 扫描，ct-disc 已组播加入
+    await settle(tester); // Self-check enters scanning and CT-Disc joins multicast.
 
-    // 扫描卡只读镜像：初始物理网卡，且旧位置的切换钮已撤。
-    await tester.tap(find.text('查看详情'));
+    // The scan card mirrors physical-interface selection and has no old toggle action.
+    await tester.tap(find.text(_zh.scanChannelsMore));
     await settle(tester);
     expect(find.text('Ethernet (127.0.0.1)'), findsOneWidget);
     expect(find.byKey(const ValueKey('scan-nic-virtual-toggle')), findsNothing);
 
-    // 设置页：网卡选择行随其余适配器行出现，chip 显示当前池。
-    await tester.tap(find.text('设置'));
+    // Settings owns NIC selection; the chip shows the current interface pool.
+    await tester.tap(find.text(_zh.navSettings));
     await settle(tester);
     final toggle = find.byKey(const ValueKey('settings-nic-toggle'));
-    expect(find.text('网卡选择'), findsOneWidget);
-    expect(tester.widget<NLButton>(toggle).label, '仅物理网卡');
+    expect(find.text(_zh.setNic), findsOneWidget);
+    expect(tester.widget<NLButton>(toggle).label, _zh.scanNicPhysicalOnly);
 
     await tester.tap(toggle);
     // The rebind is stop() + start(); pump until the controller state
@@ -1209,12 +1218,12 @@ void main() {
     }
     expect(controller.ctDiscNicLabels, contains('Tailscale (127.0.0.1)'));
     await settle(tester);
-    expect(tester.widget<NLButton>(toggle).label, '包含虚拟网卡');
+    expect(tester.widget<NLButton>(toggle).label, _zh.scanNicIncludeVirtual);
 
-    // 回扫描页：卡片标签跟随扩池后的加入集。
-    await tester.tap(find.text('扫描设备'));
+    // Back on scanning, card labels reflect the expanded multicast membership.
+    await tester.tap(find.text(_zh.navScan));
     await settle(tester);
-    await tester.tap(find.text('查看详情'));
+    await tester.tap(find.text(_zh.scanChannelsMore));
     await settle(tester);
     expect(find.text('Tailscale (127.0.0.1)'), findsOneWidget);
 
@@ -1260,17 +1269,17 @@ void main() {
 
     await pumpApp(tester, controller);
     await tester.pump(); // post-frame runSelfCheck fired; gate still pending
-    expect(find.text('正在检测环境…'), findsOneWidget); // in-flight label
+    expect(find.text(_zh.selfcheckRunning), findsOneWidget); // in-flight label
     expect(controller.selfCheckAt, isNull);
 
     gate.complete(readyReport());
     await settle(tester); // report landed; v6 walk on the first row
-    expect(find.text('等待检测'), findsNWidgets(2));
+    expect(find.text(_zh.selfcheckQueued), findsNWidgets(2));
     await tester.pump(
       const Duration(seconds: 2),
     ); // walk plays out -> countdown
     expect(find.text('5'), findsOneWidget);
-    expect(find.textContaining('上次检测'), findsOneWidget); // stamp proves it ran
+    expect(find.textContaining(_zh.selfcheckLastRun('')), findsOneWidget); // stamp proves it ran
 
     // Re-check: countdown cancelled, running label back, then a fresh stamp.
     final firstAt = controller.selfCheckAt;
@@ -1278,7 +1287,7 @@ void main() {
     // v6: re-check is the refresh icon pinned to the card's top-right.
     await tester.tap(find.byIcon(Icons.refresh));
     await settle(tester);
-    expect(find.text('正在检测环境…'), findsOneWidget);
+    expect(find.text(_zh.selfcheckRunning), findsOneWidget);
     expect(controller.selfCheckCountdown, isNull);
     gate.complete(readyReport());
     await settle(tester);
@@ -1287,15 +1296,15 @@ void main() {
     expect(find.text('5'), findsOneWidget); // countdown restarted
 
     // Converge: enter the scan, pump past the window (no pending timers).
-    await tester.ensureVisible(find.text('立即进入扫描'));
+    await tester.ensureVisible(find.text(_zh.btnScanNow));
     await tester.pump();
-    await tester.tap(find.text('立即进入扫描'));
+    await tester.tap(find.text(_zh.btnScanNow));
     await settle(tester);
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('M3b 断电候选标注「信号消失」而非消失', (tester) async {
+  testWidgets('stale candidate retains its row with a signal-lost badge', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -1305,7 +1314,8 @@ void main() {
 
     await pumpApp(tester, controller);
     await settle(tester);
-    // lastSeen 回溯 30s（> ttl 12s）：进结果页即为过期条目。
+    // Backdate lastSeen by 30 seconds, beyond the 12-second TTL, so the row is already
+    // stale.
     source.emit(
       sampleCandidate(
         seen: DateTime.now().subtract(const Duration(seconds: 30)),
@@ -1314,19 +1324,20 @@ void main() {
     await settle(tester);
     expect(controller.phase, SessionPhase.resultsAvailable);
 
-    expect(find.text('NE101'), findsOneWidget); // 条目保留
-    expect(find.text('信号消失'), findsOneWidget); // 过期徽章
-    expect(find.textContaining('最后见到'), findsOneWidget); // 时龄标注
-    expect(find.text('连接'), findsOneWidget); // 仍可点（连接由链路报错兜底）
+    expect(find.text('NE101'), findsOneWidget); // The row remains visible.
+    expect(find.text(_zh.scanStale), findsOneWidget); // Stale badge.
+    expect(find.textContaining(_zh.scanLastSeen(30)), findsOneWidget); // Age label.
+    expect(find.text(_zh.scanSelect), findsOneWidget); // Still clickable; connection failures handle unavailable devices.
 
-    // 结果页有 3s 清扫定时器（时效标注重绘）：重扫并泵过窗口收敛回空态。
-    await tester.tap(find.text('重新扫描'));
+    // Results retain a three-second age sweep; rescan and advance to empty to drain
+    // timers.
+    await tester.tap(find.text(_zh.scanRescan));
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('M3b 语言跟随系统、可切换、重启按存储恢复', (tester) async {
+  testWidgets('locale follows system preferences, toggles, and restores saved choices', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -1336,7 +1347,7 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('neolinker_settings_test');
     addTearDown(() => dir.deleteSync(recursive: true));
 
-    // 未存储任何设置：跟随系统英文（E5：不再硬编码中文）。
+    // With no saved settings, follow the English system locale.
     tester.platformDispatcher.localesTestValue = const [Locale('en')];
     await tester.pumpWidget(
       NeoLinkerApp(controller: controller, settings: SettingsStore.none()),
@@ -1348,18 +1359,19 @@ void main() {
       findsOneWidget,
     ); // v6: toggle states the CURRENT language
 
-    // 顶栏切换 → 界面立即中文（写盘为 fire-and-forget，UI 断言不依赖文件）。
+    // The language toggle updates the UI immediately; assertions do not depend on the
+    // fire-and-forget settings write.
     await tester.tap(find.text('EN'));
     await tester.pump();
-    expect(find.text('扫描设备'), findsWidgets);
-    expect(find.text('中文'), findsOneWidget); // 有效语言已切到中文
+    expect(find.text(_zh.navScan), findsWidgets);
+    expect(find.text(_zh.languageLabel), findsOneWidget); // The effective locale is now Chinese.
 
-    // 泵过扫描窗口收敛回空态（清理定时器），再验证重启恢复路径。
+    // Drain scan timers before checking restart restoration.
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
 
-    // 重启 = 新 app 实例：预写中文设置（同步写避免竞态）+ 系统英文，
-    // 起始语言应为存储的中文（E5 的回归点）。
+    // A new app instance with saved Chinese settings must override an English system
+    // locale. Write settings synchronously to avoid a race.
     File('${dir.path}\\settings.json').writeAsStringSync('{"locale":"zh"}\n');
     await tester.pumpWidget(
       NeoLinkerApp(
@@ -1368,11 +1380,11 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.text('扫描设备'), findsWidgets);
-    expect(find.text('中文'), findsOneWidget); // 存储语言覆盖系统英文
+    expect(find.text(_zh.navScan), findsWidgets);
+    expect(find.text(_zh.languageLabel), findsOneWidget); // Saved locale overrides English system preferences.
   });
 
-  testWidgets('v7c 断连弹窗：草稿保留，重连原位恢复，返回列表回扫描', (tester) async {
+  testWidgets('link-loss dialog retains drafts and reconnect resumes editing in place', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final link = StreamController<bool>.broadcast();
@@ -1390,9 +1402,9 @@ void main() {
     await settle(tester);
     source.emit(sampleCandidate());
     await settle(tester);
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
-    await tester.tap(find.text('Wi-Fi 联网'));
+    await tester.tap(find.text(_zh.secWifi));
     await settle(tester);
     await tester.enterText(find.byType(TextField).at(0), 'Home-2.4G');
     await settle(tester, 2);
@@ -1402,23 +1414,23 @@ void main() {
     link.add(false);
     await settle(tester, 2);
     expect(controller.phase, SessionPhase.linkLost);
-    expect(find.text('连接已断开'), findsOneWidget);
-    expect(find.textContaining('配置内容全部保留'), findsOneWidget);
-    expect(find.text('重新连接'), findsOneWidget);
-    expect(find.text('返回设备列表'), findsOneWidget);
+    expect(find.text(_zh.linkLostTitle), findsOneWidget);
+    expect(find.textContaining(_zh.linkLostBody), findsOneWidget);
+    expect(find.text(_zh.linkLostReconnect), findsOneWidget);
+    expect(find.text(_zh.connectBackToList), findsOneWidget);
 
     // Reconnect succeeds -> modal gone, form back in place, values kept.
-    await tester.tap(find.text('重新连接'));
+    await tester.tap(find.text(_zh.linkLostReconnect));
     await settle(tester);
     expect(controller.phase, SessionPhase.editingConfig);
-    expect(find.text('连接已断开'), findsNothing);
+    expect(find.text(_zh.linkLostTitle), findsNothing);
     expect(find.text('Home-2.4G'), findsWidgets);
 
     // Drop again -> back to the device list -> scanning, round cleared.
     link.add(false);
     await settle(tester, 2);
     expect(controller.phase, SessionPhase.linkLost);
-    await tester.tap(find.text('返回设备列表'));
+    await tester.tap(find.text(_zh.connectBackToList));
     await settle(tester);
     expect(controller.phase, SessionPhase.scanning);
     expect(controller.editingSections, isEmpty);
@@ -1428,7 +1440,7 @@ void main() {
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('v7d 通道条：默认紧凑一行，查看详情展开三卡后可收起', (tester) async {
+  testWidgets('compact channel status expands to three detail cards and collapses', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -1440,33 +1452,33 @@ void main() {
     await settle(tester); // Self-check passed -> scanning page.
 
     // Collapsed by default: short segment text, full channel names hidden.
-    expect(find.text('查看详情'), findsOneWidget);
-    expect(find.text('BLE 可用'), findsOneWidget);
-    expect(find.text('蓝牙 BLE'), findsNothing);
+    expect(find.text(_zh.scanChannelsMore), findsOneWidget);
+    expect(find.text('BLE ${_zh.capAvailable}'), findsOneWidget);
+    expect(find.text(_zh.channelBle), findsNothing);
 
-    await tester.tap(find.text('查看详情'));
+    await tester.tap(find.text(_zh.scanChannelsMore));
     await settle(tester, 2);
-    expect(find.text('收起'), findsOneWidget);
-    expect(find.text('蓝牙 BLE'), findsOneWidget);
-    expect(find.text('无线网卡（AP）'), findsOneWidget);
-    expect(find.text('CT-Disc（预留）'), findsOneWidget);
-    // 通道可用时没有「打开系统 Wi-Fi 设置」入口（M5：仅受限卡展示）。
-    expect(find.text('打开系统 Wi-Fi 设置'), findsNothing);
+    expect(find.text(_zh.scanChannelsLess), findsOneWidget);
+    expect(find.text(_zh.channelBle), findsOneWidget);
+    expect(find.text(_zh.channelAp), findsOneWidget);
+    expect(find.text(_zh.channelCtDisc), findsOneWidget);
+    // Available channels have no Wi-Fi settings shortcut; only limited cards show it.
+    expect(find.text(_zh.scanChannelOpenWifiSettings), findsNothing);
 
-    await tester.tap(find.text('收起'));
+    await tester.tap(find.text(_zh.scanChannelsLess));
     await settle(tester, 2);
-    expect(find.text('蓝牙 BLE'), findsNothing);
-    expect(find.text('查看详情'), findsOneWidget);
+    expect(find.text(_zh.channelBle), findsNothing);
+    expect(find.text(_zh.scanChannelsMore), findsOneWidget);
 
     // Pump past the scan window so no timer dangles at teardown.
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('M5 AP 通道受限（网卡禁用）：详情卡提供打开系统 Wi-Fi 设置', (tester) async {
+  testWidgets('limited AP from disabled adapters offers a Wi-Fi settings shortcut', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
-    // 无线网卡全部 Disabled → AP 通道 limited / wlan_disabled。
+    // All WLAN adapters Disabled means AP limited with wlan_disabled.
     final controller = ProvisioningController(
       environmentProbe: DesktopEnvironmentProbe(
         probeBle: () async => const CtEnvironmentReport(
@@ -1480,7 +1492,8 @@ void main() {
       establishPairing: (_) async {},
       connectChannel: (_, __) async => device,
       linkEvents: (_) => const Stream<bool>.empty(),
-      // 零等待跳过通道走查与倒计时，直达扫描页（同 wiredController 语义）。
+      // Zero delay skips the channel walkthrough and countdown, matching
+      // wiredController.
       selfCheckHold: Duration.zero,
     );
     addTearDown(source.close);
@@ -1496,16 +1509,16 @@ void main() {
         return true;
       },
     );
-    await settle(tester); // 自检放行 → 扫描页
+    await settle(tester); // Passing self-check enters scanning.
 
-    // 紧凑条先呈现受限；入口只在展开的详情卡上。
-    expect(find.text('AP 受限'), findsOneWidget);
-    expect(find.text('打开系统 Wi-Fi 设置'), findsNothing);
-    await tester.tap(find.text('查看详情'));
+    // The compact status shows limited; the shortcut appears only in expanded details.
+    expect(find.text('AP ${_zh.capLimited}'), findsOneWidget);
+    expect(find.text(_zh.scanChannelOpenWifiSettings), findsNothing);
+    await tester.tap(find.text(_zh.scanChannelsMore));
     await settle(tester, 2);
-    expect(find.text('打开系统 Wi-Fi 设置'), findsOneWidget);
+    expect(find.text(_zh.scanChannelOpenWifiSettings), findsOneWidget);
 
-    await tester.tap(find.text('打开系统 Wi-Fi 设置'));
+    await tester.tap(find.text(_zh.scanChannelOpenWifiSettings));
     await settle(tester, 2);
     expect(opened, 1);
 
@@ -1554,16 +1567,16 @@ void main() {
 
     // Assert: the strip shows the limited channel; the remedy lives on the
     // expanded detail card only, in the slot the Wi-Fi remedy uses.
-    expect(find.text('AP 受限'), findsOneWidget);
-    expect(find.text('打开系统定位服务设置'), findsNothing);
-    await tester.tap(find.text('查看详情'));
+    expect(find.text('AP ${_zh.capLimited}'), findsOneWidget);
+    expect(find.text(_zh.scanChannelOpenLocationSettings), findsNothing);
+    await tester.tap(find.text(_zh.scanChannelsMore));
     await settle(tester, 2);
-    expect(find.text('打开系统定位服务设置'), findsOneWidget);
+    expect(find.text(_zh.scanChannelOpenLocationSettings), findsOneWidget);
     // The blocker is location, not the adapter: no Wi-Fi remedy here.
-    expect(find.text('打开系统 Wi-Fi 设置'), findsNothing);
+    expect(find.text(_zh.scanChannelOpenWifiSettings), findsNothing);
 
     // Act: the remedy opens the system location settings.
-    await tester.tap(find.text('打开系统定位服务设置'));
+    await tester.tap(find.text(_zh.scanChannelOpenLocationSettings));
     await settle(tester, 2);
     expect(opened, 1);
 
@@ -1572,7 +1585,7 @@ void main() {
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('M5 AP-only 行：连接前弹断网提示，取消留在列表，CT-Prov 链直达模块列表', (tester) async {
+  testWidgets('AP connection warns about Wi-Fi changes and cancel preserves the device list', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final joiner = FakeApJoiner();
@@ -1588,26 +1601,27 @@ void main() {
     addTearDown(controller.dispose);
 
     await pumpApp(tester, controller);
-    await settle(tester); // 自检放行 → 扫描页
+    await settle(tester); // Passing self-check enters scanning.
     source.emit(apCandidate());
     await settle(tester);
     expect(controller.phase, SessionPhase.resultsAvailable);
 
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester, 12); // dialog open animation
-    // 提示同时点名设备热点与将被暂时断开的当前网络；应用内配置入口已隐藏。
-    expect(find.text('连接设备 Wi-Fi'), findsOneWidget);
-    expect(find.text('应用将连接设备热点 NE101-P_BBC6DC 进行配置。'), findsOneWidget);
+    // The prompt names both the device hotspot and current network to disconnect
+    // temporarily. The in-app provisioning entry is hidden.
+    expect(find.text(_zh.scanApDialogTitle), findsOneWidget);
+    expect(find.text(_zh.scanApDialogBody('NE101-P_BBC6DC')), findsOneWidget);
     expect(
-      find.text('连接期间将暂时断开当前 Wi-Fi（TP-LINK-5G），配置结束后自动恢复。'),
+      find.text(_zh.scanApDialogOffline('TP-LINK-5G')),
       findsOneWidget,
     );
-    expect(find.text('应用内配置'), findsNothing);
+    expect(find.text(_zh.scanApDialogConfigure), findsNothing);
 
-    // 取消：留在候选列表，未动 radio。
-    await tester.tap(find.text('取消'));
+    // Cancel stays on the candidate list without changing the radio.
+    await tester.tap(find.text(_zh.scanApDialogCancel));
     await settle(tester, 12); // route exit animation
-    expect(find.text('连接设备 Wi-Fi'), findsNothing);
+    expect(find.text(_zh.scanApDialogTitle), findsNothing);
     expect(controller.phase, SessionPhase.resultsAvailable);
     expect(joiner.joins, isEmpty);
 
@@ -1618,9 +1632,9 @@ void main() {
     await settle(tester);
     expect(joiner.joins, ['NE101-P_BBC6DC']);
     expect(controller.phase, SessionPhase.choosingSections);
-    expect(find.text('NE101-P_BBC6DC'), findsOneWidget); // 会话上下文条
+    expect(find.text('NE101-P_BBC6DC'), findsOneWidget); // Session context bar.
 
-    // 会话收尾：radio 还给原网，重扫收敛回空态（无悬挂定时器）。
+    // Cleanup restores Wi-Fi; rescan and advance to empty to drain timers.
     expect(joiner.restores, isEmpty);
     await controller.rescan();
     await tester.pump(const Duration(milliseconds: 16));
@@ -1631,7 +1645,7 @@ void main() {
     ]);
   });
 
-  testWidgets('v7d 取消会话：已有输入先确认，继续编辑保留 / 放弃并退出清空', (tester) async {
+  testWidgets('cancelling with input confirms retention or discarding of drafts', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -1643,34 +1657,34 @@ void main() {
     await settle(tester);
     source.emit(sampleCandidate());
     await settle(tester);
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
-    await tester.tap(find.text('Wi-Fi 联网'));
+    await tester.tap(find.text(_zh.secWifi));
     await settle(tester);
     expect(controller.phase, SessionPhase.editingConfig);
 
     // Prefilled ssid counts as content — cancel must ask first.
-    await tester.ensureVisible(find.text('取消会话'));
+    await tester.ensureVisible(find.text(_zh.btnCancelSession));
     await tester.pump();
-    await tester.tap(find.text('取消会话'));
+    await tester.tap(find.text(_zh.btnCancelSession));
     await settle(tester, 12); // dialog open animation is 150ms
-    expect(find.text('取消本次会话？'), findsOneWidget);
-    expect(find.text('继续编辑'), findsOneWidget);
-    expect(find.text('放弃并退出'), findsOneWidget);
+    expect(find.text(_zh.cfgCancelDialogTitle), findsOneWidget);
+    expect(find.text(_zh.cfgCancelKeep), findsOneWidget);
+    expect(find.text(_zh.cfgCancelDiscard), findsOneWidget);
 
     // Keep editing: dialog closes, the round and drafts stay.
-    await tester.tap(find.text('继续编辑'));
+    await tester.tap(find.text(_zh.cfgCancelKeep));
     await settle(tester, 12); // let the route exit animation finish
     expect(controller.phase, SessionPhase.editingConfig);
-    expect(find.text('取消本次会话？'), findsNothing);
+    expect(find.text(_zh.cfgCancelDialogTitle), findsNothing);
     expect((controller.drafts['wifi'] as WifiSection).ssid, 'Office-2.4G');
 
     // Discard: back to scanning with the round cleared.
-    await tester.ensureVisible(find.text('取消会话'));
+    await tester.ensureVisible(find.text(_zh.btnCancelSession));
     await tester.pump();
-    await tester.tap(find.text('取消会话'));
+    await tester.tap(find.text(_zh.btnCancelSession));
     await settle(tester, 12);
-    await tester.tap(find.text('放弃并退出'));
+    await tester.tap(find.text(_zh.cfgCancelDiscard));
     await settle(tester);
     expect(controller.phase, SessionPhase.scanning);
     expect(controller.editingSections, isEmpty);
@@ -1680,7 +1694,7 @@ void main() {
     expect(controller.phase, SessionPhase.scanEmpty);
   });
 
-  testWidgets('v7d 取消会话：无输入直接退出，不弹确认', (tester) async {
+  testWidgets('cancelling without input exits without confirmation', (tester) async {
     final source = FakeSource();
     final device = FakeCtDevice();
     final controller = wiredController(source, device);
@@ -1692,19 +1706,19 @@ void main() {
     await settle(tester);
     source.emit(sampleCandidate());
     await settle(tester);
-    await tester.tap(find.text('连接'));
+    await tester.tap(find.text(_zh.scanSelect));
     await settle(tester);
-    await tester.tap(find.text('Wi-Fi 联网'));
+    await tester.tap(find.text(_zh.secWifi));
     await settle(tester);
 
     // Clear the prefilled ssid: nothing left worth confirming about.
     await tester.enterText(find.byType(TextField).at(0), '');
     await tester.pump();
-    await tester.ensureVisible(find.text('取消会话'));
+    await tester.ensureVisible(find.text(_zh.btnCancelSession));
     await tester.pump();
-    await tester.tap(find.text('取消会话'));
+    await tester.tap(find.text(_zh.btnCancelSession));
     await settle(tester, 2);
-    expect(find.text('取消本次会话？'), findsNothing); // straight out
+    expect(find.text(_zh.cfgCancelDialogTitle), findsNothing); // straight out
     expect(controller.phase, SessionPhase.scanning);
 
     await tester.pump(const Duration(seconds: 21));

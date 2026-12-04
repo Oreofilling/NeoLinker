@@ -14,12 +14,11 @@ import 'services/settings_store.dart';
 import 'services/wifi_settings_opener.dart';
 import 'shell/shell.dart';
 
-/// M0 空壳 + M2 会话接线：侧栏导航 + 顶栏主题/语言切换 + 相位驱动页面
-/// （文案全部经 AppLocalizations，中英双语）。
+/// Application shell with sidebar navigation, theme and language toggles, and
+/// phase-driven pages. All UI copy comes from AppLocalizations.
 ///
-/// 语言默认跟随系统首选语言列表（E5：不硬编码中文）；用户在顶栏切换后
-/// 写入 %APPDATA% 持久化，重启保持。控制器默认自建（桌面真机依赖），
-/// 测试可注入替身与禁用的设置存储。
+/// The initial locale follows system preferences. User language and theme choices
+/// persist across restarts. Tests can inject a controller and disable settings storage.
 class NeoLinkerApp extends StatefulWidget {
   const NeoLinkerApp({
     super.key,
@@ -31,19 +30,19 @@ class NeoLinkerApp extends StatefulWidget {
     this.consoleBrowserOpener,
   });
 
-  /// 测试注入用；为空时自建并随组件销毁释放。
+  /// Optional test controller; otherwise created and disposed with this widget.
   final ProvisioningController? controller;
 
-  /// 设置存储；为空时用 %APPDATA% 默认路径，测试传 [SettingsStore.none]。
+  /// Settings storage; defaults to the platform path. Tests use [SettingsStore.none].
   final SettingsStore? settings;
 
-  /// 直通扫描页的「打开系统 Wi-Fi 设置」动作（测试注入）。
+  /// Injectable action for opening system Wi-Fi settings from the scan page.
   final WifiSettingsOpener? wifiSettingsOpener;
 
-  /// 直通扫描页的「打开系统定位服务设置」动作（测试注入，macOS）。
+  /// Injectable action for opening macOS Location Services settings.
   final LocationSettingsOpener? locationSettingsOpener;
 
-  /// 直通扫描页的 LAN 控制台探测与浏览器按钮（测试注入）。
+  /// Injectable LAN console probe and browser action for the scan page.
   final HostProbe? hostProbe;
   final DeviceWebOpener? consoleBrowserOpener;
 
@@ -53,7 +52,7 @@ class NeoLinkerApp extends StatefulWidget {
 
 class _NeoLinkerAppState extends State<NeoLinkerApp> {
   ThemeMode _mode = ThemeMode.light;
-  // null = 跟随系统首选语言列表（语言与主题均持久化，M2 注释承诺补齐）。
+  // null follows the system locale; language and theme choices are persisted.
   Locale? _locale;
   ProvisioningController? _owned;
   late final SettingsStore _settings;
@@ -115,9 +114,9 @@ class _NeoLinkerAppState extends State<NeoLinkerApp> {
           _persist();
         },
         // v6: the button shows the CURRENT interface language (state, not
-        // target — a "中文" label while the UI is English reads as a bug);
+        // target; displaying another language here would be misleading);
         // tapping still swaps zh/en. The tooltip carries the action.
-        langLabel: _effectiveLocale.languageCode == 'zh' ? '中文' : 'EN',
+        langLabel: lookupAppLocalizations(_effectiveLocale).languageLabel,
         onToggleLocale: () {
           setState(
             () => _locale = _effectiveLocale.languageCode == 'zh'

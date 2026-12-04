@@ -63,8 +63,8 @@ std::optional<uint64_t> ParseBluetoothAddress(const std::string& device_id) {
   return address;
 }
 
-// DevicePairingResultStatus 的枚举值在 Flutter 支持的各 Windows SDK 之间
-// 保持稳定。按数值翻译成名称，使旧 SDK 构建下的失败日志仍可读。
+// DevicePairingResultStatus numeric values are stable across supported SDKs. Translate
+// them to readable names even when building against an older SDK.
 std::string PairingStatusName(DevicePairingResultStatus status) {
   switch (static_cast<int32_t>(status)) {
     case 0:
@@ -142,10 +142,9 @@ winrt::fire_and_forget PairBluetoothDevice(
       co_return;
     }
 
-    // 通用 PairAsync 路径在 Windows 10 下可能协商出
-    // EncryptionAndAuthentication，无输入输出能力的 Just Works 外设无法
-    // 满足。这里精确请求 CT-Prov 设备实现的配对种类与保护等级，并显式
-    // 接受 ConfirmOnly 事件。
+    // Generic PairAsync on Windows 10 may request EncryptionAndAuthentication, which
+    // Just Works devices with no I/O cannot satisfy. Request the CT-Prov pairing kind
+    // and Encryption protection explicitly, and accept ConfirmOnly events.
     const auto custom_pairing = pairing.Custom();
     const auto pairing_requested_revoker = custom_pairing.PairingRequested(
         winrt::auto_revoke,
@@ -200,7 +199,7 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
 
-  // 每次启动清空执行转录日志，便于远程排障时读取最近一次完整过程。
+  // Reset the transcript at startup so remote diagnostics show the latest full run.
   std::ofstream(DiagnosticLogPath(), std::ios::trunc).close();
 
   pairing_channel_ =

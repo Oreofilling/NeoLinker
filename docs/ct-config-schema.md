@@ -3,7 +3,7 @@
 | Item | Value |
 | --- | --- |
 | Document status | Draft v2.0, restructured to the config-section model matching the actual NE101/NE301 implementations |
-| Updated | 2026-10-28 |
+| Updated | 2026-12-03 (client implementation review) |
 | Applies to | the `data` payloads of `config.set` and `config.get` |
 | Depends on | [CT-Prov/1 Protocol](./ct-prov-protocol.md) |
 
@@ -11,6 +11,11 @@ This document defines only the fields, types, constraints, and examples of
 each config section inside a `config.set` payload, plus the mapping to the
 actual NE101/NE301 storage. Request envelopes, capability declarations,
 scanning, error codes, and timeouts are in the protocol document.
+
+The field tables are interpreted through each device's capability report.
+The current client supports NE101, NE301, and EK410 BLE provisioning;
+firmware-specific storage mappings below describe the documented NE101/NE301
+baseline and are not a substitute for runtime capabilities.
 
 ## 1. General conventions
 
@@ -33,8 +38,9 @@ scanning, error codes, and timeouts are in the protocol document.
 - Fields marked "optional" in the tables fall back to the stated default
   behavior when omitted; fields not marked optional must be provided whenever
   the capability lists them.
-- NE101 and NE301 are both DHCP today; the protocol defines no static-IP
-  fields. Wi-Fi security is inferred by the device from whether a password
+- Wi-Fi uses device-managed addressing. Ethernet clients also support
+  capability-declared DHCP/static IPv4 fields described in section 6.
+  Wi-Fi security is inferred by the device from whether a password
   is provided: a `password` means WPA2/WPA3; omitting it or an empty string
   means an open network.
 
@@ -45,7 +51,7 @@ scanning, error codes, and timeouts are in the protocol document.
 | `wifi` | network | ssid, password, bssid | ssid, password | ssid, password, bssid |
 | `cellular` | network | apn, username, password, pin, auth | apn, username, password, pin, auth | apn, username, password, pin, auth, roaming |
 | `halow` | network | ssid, password, country | ssid, password, country | per SKU |
-| `ethernet` | network | no fields | not applicable | no fields (PoE power) |
+| `ethernet` | network | ip_mode, ip, gateway, netmask when declared | not applicable | legacy no-field PoE; writable fields depend on capabilities |
 | `comm` | selector | type | not declared (firmware auto-probe) | type |
 | `mqtt` | service | enable, host, port, client_id, username, password, tls, topic, qos | all supported except bssid-class differences | mapped to hostname/client_id/certificate paths |
 | `webhook` | service | enable, url, secret, header | enable (push:mode), url, header | enable, url, secret |
@@ -120,10 +126,33 @@ local management UI.
 {}
 ```
 
-Ethernet/PoE devices work as soon as plugged in (DHCP); this section has no
-writable fields. Devices usually present it in capabilities with
-`configurable=false`, purely to show existence; PoE is a power attribute,
-see the `power` field of `device.info`.
+A device declaring no Ethernet fields remains plug-and-play DHCP and uses
+an empty section. A read-only declaration (`configurable=false`) is shown
+without submitting it. PoE remains a power attribute of `device.info`.
+
+The current client also handles writable Ethernet configuration when the
+device explicitly declares the fields below. This is client support, not
+a claim that every firmware version exposes these capabilities.
+
+| Field | Type | Client constraint |
+| --- | --- | --- |
+| `ip_mode` | string | `dhcp` or `static`; submitted only when declared |
+| `ip` | string | required for static mode, valid dotted IPv4, at most 15 bytes |
+| `gateway` | string | required for static mode, valid dotted IPv4, at most 15 bytes |
+| `netmask` | string | required for static mode, valid dotted IPv4, at most 15 bytes |
+
+```json
+{
+  "ip_mode": "static",
+  "ip": "192.0.2.20",
+  "gateway": "192.0.2.1",
+  "netmask": "255.255.255.0"
+}
+```
+
+DHCP payloads omit static addresses. See `EthernetSection`, validation,
+and payload assembly in `packages/communication_domain`; undeclared
+fields must not be sent.
 
 ## 7. comm section (optional)
 

@@ -1,5 +1,6 @@
-// 设置存储单元测试：临时目录往返、半量字段、损坏/未知值降级、none() 禁用。
-// 路径两侧同构（store 与测试都用 '<dir>\\settings.json'），任何 OS 上语义一致。
+// Settings tests cover temporary-directory round trips, partial fields, corrupt/unknown
+// values, and disabled storage. Test and implementation use identical path construction
+// on every host.
 library;
 
 import 'dart:io';
@@ -20,7 +21,7 @@ void main() {
     final dir = tempDir();
     final store = SettingsStore(directory: dir.path);
     expect(store.enabled, isTrue);
-    expect(store.load(), isNull); // 尚无设置文件
+    expect(store.load(), isNull); // No settings file exists yet.
 
     await store.save(
       const AppSettings(theme: ThemeMode.dark, locale: Locale('en')),
@@ -37,7 +38,7 @@ void main() {
     await store.save(const AppSettings(theme: ThemeMode.system));
     final loaded = store.load();
     expect(loaded?.theme, ThemeMode.system);
-    expect(loaded?.locale, isNull); // 未选择语言 = 跟随系统
+    expect(loaded?.locale, isNull); // No selected locale means follow the system.
   });
 
   test('corrupt file degrades to defaults', () async {
@@ -60,6 +61,6 @@ void main() {
     expect(store.load(), isNull);
     await store.save(
       const AppSettings(theme: ThemeMode.dark, locale: Locale('zh')),
-    ); // 不抛不写
+    ); // Neither throws nor writes.
   });
 }

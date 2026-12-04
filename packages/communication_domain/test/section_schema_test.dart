@@ -1,15 +1,15 @@
-// M3 schema 层测试：七节字段校验（长度按 UTF-8 字节）、能力门控、载荷
-// 组装（未声明字段不提交也不静默丢弃）。规则来源 CT_CONFIG_SCHEMA.md。
+// Schema tests cover seven sections, UTF-8 byte limits, capability gating, and payload
+// assembly without silently dropping undeclared input. See docs/ct-config-schema.md.
 library;
 
 import 'package:communication_domain/communication_domain.dart';
 import 'package:test/test.dart';
 
 void main() {
-  group('wifi 节', () {
+  group('Wi-Fi section', () {
     const declared = ['ssid', 'password'];
 
-    test('有效凭据通过并完整进载荷', () {
+    test('valid credentials pass validation and enter the payload', () {
       const section = WifiSection(
         ssid: 'Office-2.4G',
         password: 'example-password',
@@ -21,7 +21,7 @@ void main() {
       });
     });
 
-    test('空密码表示开放网络：载荷省略 password', () {
+    test('empty password means an open network and is omitted', () {
       const section = WifiSection(ssid: 'OpenNet', password: '');
       expect(validateSection(section, declaredFields: declared), isEmpty);
       expect(
@@ -30,7 +30,7 @@ void main() {
       );
     });
 
-    test('密码 8~63 字节：过短报 tooShort', () {
+    test('password below the 8-63 byte range yields tooShort', () {
       const section = WifiSection(ssid: 'Net', password: 'short');
       final problems = validateSection(section, declaredFields: declared);
       expect(
@@ -43,7 +43,7 @@ void main() {
       );
     });
 
-    test('SSID 为空报 required；31 字节为上限（按字节计）', () {
+    test('empty SSID is required and its maximum is 31 UTF-8 bytes', () {
       expect(
         validateSection(
           const WifiSection(ssid: '', password: 'example-password'),
@@ -55,7 +55,7 @@ void main() {
           ),
         ),
       );
-      // 32 个 ASCII 字节超上限；31 字节通过。
+      // 32 ASCII bytes exceed the limit; 31 pass.
       const tooLong = WifiSection(
           ssid: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', password: 'x8charss');
       expect(
@@ -74,8 +74,8 @@ void main() {
       );
     });
 
-    test('bssid 需能力声明且格式为冒号分隔十六进制', () {
-      // 能力不含 bssid：非空值报 notDeclared（不静默丢弃）。
+    test('bssid requires capability support and colon-separated hex format', () {
+      // Nonempty bssid without capability support yields notDeclared.
       expect(
         validateSection(
           const WifiSection(
@@ -88,7 +88,7 @@ void main() {
           ),
         ),
       );
-      // 声明后格式错误报 invalidFormat。
+      // When declared, malformed bssid yields invalidFormat.
       expect(
         validateSection(
           const WifiSection(
@@ -102,7 +102,7 @@ void main() {
           ),
         ),
       );
-      // 合法 bssid 进载荷。
+      // A valid declared bssid enters the payload.
       expect(
         buildSectionPayload(
           const WifiSection(
@@ -114,10 +114,10 @@ void main() {
     });
   });
 
-  group('cellular 节', () {
+  group('cellular section', () {
     const declared = ['apn', 'username', 'password', 'pin', 'auth', 'roaming'];
 
-    test('手工 APN 完整提交', () {
+    test('manual APN fields are submitted together', () {
       const section = CellularSection(
         apn: 'cmiot.iot',
         username: 'device',
@@ -140,13 +140,13 @@ void main() {
       );
     });
 
-    test('免配置卡：apn 未声明时省略且不报错', () {
+    test('automatic SIM omits undeclared APN without error', () {
       const section = CellularSection.empty();
       expect(validateSection(section, declaredFields: const []), isEmpty);
       expect(buildSectionPayload(section, declaredFields: const []), {});
     });
 
-    test('PIN 4~8 位数字；auth 枚举；roaming 需声明', () {
+    test('PIN is 4-8 digits, auth is enumerated, and roaming requires declaration', () {
       expect(
         validateSection(
           const CellularSection(apn: 'cmiot.iot', pin: '12'),
@@ -183,7 +183,7 @@ void main() {
       );
     });
 
-    test('APN 1~64 字节', () {
+    test('APN length is 1-64 bytes', () {
       expect(
         validateSection(
           CellularSection(apn: 'a' * 65),
@@ -205,8 +205,8 @@ void main() {
     });
   });
 
-  group('halow 与 ethernet 节', () {
-    test('halow：ssid 1~32B、country 两位大写、开放网络', () {
+  group('HaLow and Ethernet sections', () {
+    test('HaLow validates SSID byte length, country code, and open networks', () {
       expect(
         validateSection(
           const HalowSection(
@@ -238,7 +238,7 @@ void main() {
       );
     });
 
-    test('ethernet：无可写字段，载荷为空对象', () {
+    test('Ethernet without writable fields produces an empty object', () {
       expect(
         validateSection(const EthernetSection(), declaredFields: const []),
         isEmpty,
@@ -315,8 +315,8 @@ void main() {
     });
   });
 
-  group('comm 节', () {
-    test('type 必须是设备声明的网络节之一', () {
+  group('communication selector section', () {
+    test('type must name a device-declared network section', () {
       const wifiComm = CommSection(type: CommunicationMode.wifi);
       expect(
         validateSection(
@@ -333,7 +333,7 @@ void main() {
         ),
         {'type': 'wifi'},
       );
-      // 设备未声明 halow 节却选择 halow：invalidValue。
+      // Selecting halow without its capability section yields invalidValue.
       expect(
         validateSection(
           const CommSection(type: CommunicationMode.wifiHalow),
@@ -346,14 +346,14 @@ void main() {
           ),
         ),
       );
-      // 通讯模式四选一且与发现通道不同类型（保留既有语义）。
+      // The four communication modes remain distinct from discovery channel types.
       expect(CommunicationMode.values, hasLength(4));
       expect(CommunicationMode.cat1.wireName, 'cellular');
       expect(CommunicationMode.wifiHalow.wireName, 'halow');
     });
   });
 
-  group('mqtt 节', () {
+  group('MQTT section', () {
     const declared = [
       'enable',
       'host',
@@ -366,7 +366,7 @@ void main() {
       'qos',
     ];
 
-    test('完整提交；可选字段省略不进载荷', () {
+    test('submits provided fields and omits absent optional values', () {
       const full = MqttSection(
         enable: true,
         host: 'mqtt.example.com',
@@ -402,7 +402,7 @@ void main() {
       );
     });
 
-    test('port 1..65535；qos 0..2；topic 禁通配符', () {
+    test('validates port 1..65535, qos 0..2, and topics without wildcards', () {
       expect(
         validateSection(
           const MqttSection(enable: true, host: 'h', port: 0),
@@ -441,10 +441,10 @@ void main() {
     });
   });
 
-  group('webhook 节', () {
+  group('webhook section', () {
     const declared = ['enable', 'url', 'secret', 'header'];
 
-    test('url 须 http/https 绝对地址；secret 与 header 需声明', () {
+    test('URL must be absolute HTTP/HTTPS and secret/header require declaration', () {
       expect(
         validateSection(
           const WebhookSection(
@@ -468,7 +468,7 @@ void main() {
           ),
         ),
       );
-      // 能力不含 secret：非空值报 notDeclared。
+      // Nonempty secret without capability support yields notDeclared.
       expect(
         validateSection(
           const WebhookSection(
@@ -482,7 +482,7 @@ void main() {
           ),
         ),
       );
-      // header 缺冒号分隔符。
+      // Header is missing its colon separator.
       expect(
         validateSection(
           const WebhookSection(
@@ -499,8 +499,8 @@ void main() {
     });
   });
 
-  group('多节载荷组装', () {
-    test('网络节与服务节一次提交；未声明节报节级问题', () {
+  group('multi-section payload assembly', () {
+    test('network and service submit together while undeclared sections report problems', () {
       final result = assembleConfigPayload(
         {
           'wifi': const WifiSection(ssid: 'Office-2.4G', password: 'x8charss'),

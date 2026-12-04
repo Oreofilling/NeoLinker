@@ -1,6 +1,6 @@
-/// CT-Prov/1 v2.0 协议核心：操作与错误码、GATT 分片（§5）重组/切片、
-/// JSON 信封（§6）编解码。字节与行为以黄金向量（test_vectors 包）为准。
-/// 协议文档：lowpower_camera/docs/CT_PROV_PROTOCOL.md（无事务模型，C-11）。
+/// CT-Prov/1 v2.0 operations, errors, GATT fragmentation/reassembly, and JSON
+/// envelopes. Golden vectors in test_vectors define byte-level contracts. See
+/// docs/ct-prov-protocol.md.
 
 library;
 

@@ -10,7 +10,7 @@ ProvResponse okResponse(Map<String, Object?> data) => ProvResponse(
     );
 
 void main() {
-  test('解析 NE301 形态全集（§8 示例）', () {
+  test('parses the full NE301 capability example', () {
     final result = CapabilitiesResult.fromResponse(
       okResponse({
         'sections': [
@@ -47,7 +47,7 @@ void main() {
     expect(wifi.configurable, isTrue);
     expect(wifi.scannable, isTrue);
     expect(wifi.fields, ['ssid', 'password', 'bssid']);
-    // scannable 缺失按 false；configurable=false 只读展示。
+    // Missing scannable defaults false; configurable=false is read-only.
     final cellular = result.sections[1];
     expect(cellular.scannable, isFalse);
     final ethernet = result.sections[2];
@@ -58,7 +58,7 @@ void main() {
     expect(result.currentNetwork, 'wifi');
   });
 
-  test('current.network 为 null（从未配置）', () {
+  test('current.network is null for an unconfigured device', () {
     final result = CapabilitiesResult.fromResponse(
       okResponse({
         'sections': [],
@@ -68,14 +68,14 @@ void main() {
     expect(result.currentNetwork, isNull);
   });
 
-  test('current 整体缺失时 currentNetwork 为 null', () {
+  test('missing current gives null currentNetwork', () {
     final result = CapabilitiesResult.fromResponse(
       okResponse({'sections': []}),
     );
     expect(result.currentNetwork, isNull);
   });
 
-  test('未知节名保持原样透传（由 UI 降级展示，§8 规则）', () {
+  test('unknown section names pass through for UI fallback', () {
     final result = CapabilitiesResult.fromResponse(
       okResponse({
         'sections': [
@@ -90,7 +90,7 @@ void main() {
     expect(result.sections.single.name, 'lte_backup');
   });
 
-  group('形状违例抛 capabilities_shape', () {
+  group('shape violations throw capabilities_shape', () {
     void expectShapeError(Map<String, Object?> data, String message) {
       expect(
         () => CapabilitiesResult.fromResponse(okResponse(data)),
@@ -102,17 +102,17 @@ void main() {
       );
     }
 
-    test('sections 缺失', () {
+    test('missing sections', () {
       expectShapeError({}, 'sections must be an array');
     });
 
-    test('节条目不是对象', () {
+    test('section entry is not an object', () {
       expectShapeError({
         'sections': ['wifi'],
       }, 'section entry must be an object');
     });
 
-    test('kind 未知', () {
+    test('unknown kind', () {
       expectShapeError({
         'sections': [
           {'name': 'x', 'kind': 'mystery', 'configurable': true},
@@ -120,7 +120,7 @@ void main() {
       }, 'unknown kind: mystery');
     });
 
-    test('configurable 非 bool', () {
+    test('configurable is not bool', () {
       expectShapeError({
         'sections': [
           {'name': 'x', 'kind': 'network', 'configurable': 'yes'},
@@ -128,7 +128,7 @@ void main() {
       }, 'configurable must be a boolean');
     });
 
-    test('fields 非字符串数组', () {
+    test('fields is not a string array', () {
       expectShapeError({
         'sections': [
           {
@@ -142,7 +142,7 @@ void main() {
     });
   });
 
-  test('失败响应抛 capabilities_error', () {
+  test('failed response throws capabilities_error', () {
     final response = ProvResponse(
       id: 2,
       opName: 'communication.capabilities.result',
@@ -161,7 +161,7 @@ void main() {
     );
   });
 
-  test('文档风格的响应 op（去掉 .get）同样接受', () {
+  test('accepts documented response op without the get suffix', () {
     final response = ProvResponse(
       id: 2,
       opName: 'communication.capabilities.result',
@@ -174,7 +174,7 @@ void main() {
     );
   });
 
-  test('op 名不符抛 capabilities_op', () {
+  test('mismatched op throws capabilities_op', () {
     final response = ProvResponse(
       id: 2,
       opName: 'device.info.result',
@@ -190,7 +190,7 @@ void main() {
     );
   });
 
-  test('节类别反查：已知取值与未知回退', () {
+  test('section-kind lookup handles known and unknown values', () {
     expect(configSectionKindFromWire('network'), ConfigSectionKind.network);
     expect(configSectionKindFromWire('selector'), ConfigSectionKind.selector);
     expect(configSectionKindFromWire('service'), ConfigSectionKind.service);

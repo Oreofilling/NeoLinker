@@ -1,33 +1,33 @@
-/// 字段校验（CT_CONFIG_SCHEMA.md 约束）：长度按 UTF-8 字节计；能力未
-/// 声明的字段带非空值时报 notDeclared，绝不静默丢弃用户输入。
+/// Schema validation counts UTF-8 bytes. Nonempty undeclared fields produce notDeclared
+/// rather than silently discarding input.
 library;
 
 import 'dart:convert';
 
 import 'sections.dart';
 
-/// 字段问题类型：UI 按 field 定位标注，code 驱动文案。
+/// Field problem codes; field locates the annotation and code selects UI copy.
 enum FieldProblemCode {
-  /// 能力未声明该字段却携带了值（提交会被设备拒为 FIELD_NOT_SUPPORTED）。
+  /// Nonempty undeclared field; a device would reject it as FIELD_NOT_SUPPORTED.
   notDeclared,
 
-  /// 必填字段为空。
+  /// Required field is empty.
   required,
 
-  /// 低于最小长度（或最小值）。
+  /// Below minimum length or value.
   tooShort,
 
-  /// 超过最大长度（或最大值）。
+  /// Above maximum length or value.
   tooLong,
 
-  /// 格式非法（bssid/country/pin/topic/url/header 等）。
+  /// Invalid format, such as bssid, country, pin, topic, URL, or header.
   invalidFormat,
 
-  /// 取值不在枚举或范围内（auth/port/qos/comm.type 等）。
+  /// Outside the allowed enum or range, such as auth, port, qos, or comm.type.
   invalidValue,
 }
 
-/// 单个字段的一条问题；detail 为诊断串（实际值/期望形状）。
+/// One field problem with diagnostic detail about actual/expected values.
 final class FieldProblem {
   const FieldProblem(this.field, this.code, [this.detail = '']);
   final String field;
@@ -50,13 +50,13 @@ final class FieldProblem {
 
 int _bytes(String value) => utf8.encode(value).length;
 
-/// 能力未声明而值非空：notDeclared；空值视为未提供，直接放行。
+/// Nonempty undeclared values yield notDeclared; empty values count as omitted.
 List<FieldProblem> _gate(String field, String value, List<String> declared) =>
     value.isEmpty || declared.contains(field)
         ? const []
         : [FieldProblem(field, FieldProblemCode.notDeclared)];
 
-/// 非空字符串的长度区间校验（调用前确保已声明）。
+/// Checks a nonempty string's length after declaration has been verified.
 FieldProblem? _length(String field, String value, int min, int max) {
   final length = _bytes(value);
   if (length < min) {
@@ -68,7 +68,7 @@ FieldProblem? _length(String field, String value, int min, int max) {
   return null;
 }
 
-/// 密码类字段：空串视为「未提供」（开放网络/匿名），非空时 8..63 字节。
+/// Passwords: empty means omitted for open/anonymous access; otherwise 8-63 bytes.
 List<FieldProblem> _wifiPassword(
   String field,
   String value,
@@ -81,7 +81,7 @@ List<FieldProblem> _wifiPassword(
               if (_length(field, value, 8, 63) case final problem?) problem,
           ];
 
-/// 可选字符串：null/空串省略；非空时先声明门控再校长度。
+/// Optional string: omit null/empty; otherwise check declaration and length.
 List<FieldProblem> _optional(
   String field,
   String? value,
@@ -96,7 +96,7 @@ List<FieldProblem> _optional(
               if (_length(field, value, 1, max) case final problem?) problem,
           ];
 
-/// 必填字符串：空 → required；非空 → 声明门控 + 长度校验。
+/// Required string: empty yields required; otherwise check declaration and length.
 List<FieldProblem> _required(
   String field,
   String value,
@@ -120,8 +120,8 @@ const _ipv4Pattern = r'^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\
 const _authValues = {'none', 'pap', 'chap', 'pap_or_chap'};
 const _ipModeValues = {'dhcp', 'static'};
 
-/// 校验一个配置节。[declaredFields] 是能力声明的该节 fields；
-/// [declaredNetworks] 仅 comm 节需要（type 的合法取值集合）。
+/// Validates one section against [declaredFields]. [declaredNetworks] supplies allowed
+/// type values for the comm section only.
 List<FieldProblem> validateSection(
   ConfigSection section, {
   required List<String> declaredFields,
@@ -148,7 +148,7 @@ List<FieldProblem> validateSection(
         :final roaming,
       ):
       return [
-        // apn 未声明（免配置卡）时空值放行，声明时必填。
+        // An undeclared APN is optional for automatic SIMs; a declared APN is required.
         if (apn.isNotEmpty) ..._required('apn', apn, 64, declaredFields),
         ..._optional('username', username, 64, declaredFields),
         ..._optional('password', password, 128, declaredFields),
@@ -203,7 +203,7 @@ List<FieldProblem> validateSection(
         if (!declaredFields.contains('type'))
           const FieldProblem('type', FieldProblemCode.notDeclared)
         else if (!declaredNetworks.contains(wire))
-          // type 必须是能力中声明的网络节。
+          // type must name a network section declared in capabilities.
           FieldProblem('type', FieldProblemCode.invalidValue, wire),
       ];
     case MqttSection(

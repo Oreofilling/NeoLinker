@@ -1,5 +1,5 @@
-// 测试替身：发现源 / GATT 设备 / 环境探测闭包注入，供控制器与页面
-// 测试共用（不以下划线 test 结尾，作为普通库被导入）。
+// Shared discovery, GATT, and environment fakes for controller and page tests. This
+// helper is imported as a normal library rather than discovered as a test.
 library;
 
 import 'dart:async';
@@ -14,8 +14,8 @@ import 'package:softap_transport/softap_transport.dart';
 
 import 'package:desktop_app/services/environment_probe.dart';
 
-/// 可手动喂候选的假发现源，记录启停次数（广播流：重扫会再次订阅，
-/// 且无监听者时 close 也能完成，与真实源行为一致）。
+/// Manually fed discovery source recording start/stop counts. Its broadcast stream
+/// supports resubscription and closes without listeners, matching real sources.
 final class FakeSource implements ChannelDiscoverySource {
   FakeSource({this.channel = DiscoveryChannel.ble});
 
@@ -499,8 +499,8 @@ final class GatedFakeCtDevice extends FakeCtDevice {
   }
 }
 
-/// 全通道可用的探测替身（蓝牙就绪 + 一块启用的无线网卡 + 一块物理
-/// 以太网卡供 CT-Disc 组播加入）。
+/// Ready probe: powered-on BLE, enabled WLAN, and a physical Ethernet adapter for
+/// CT-Disc multicast.
 DesktopEnvironmentProbe readyProbe() => DesktopEnvironmentProbe(
   probeBle: () async => const CtEnvironmentReport(
     readiness: CtBleReadiness.ready,
@@ -517,7 +517,7 @@ DesktopEnvironmentProbe readyProbe() => DesktopEnvironmentProbe(
   ],
 );
 
-/// 全通道不可用的探测替身（蓝牙关 + 网卡枚举失败 + NIC 枚举失败）。
+/// Unavailable probe: BLE off and both adapter/interface enumeration failing.
 DesktopEnvironmentProbe blockedProbe() => DesktopEnvironmentProbe(
   probeBle: () async => const CtEnvironmentReport(
     readiness: CtBleReadiness.poweredOff,
@@ -527,7 +527,7 @@ DesktopEnvironmentProbe blockedProbe() => DesktopEnvironmentProbe(
   nicEnumerator: ({bool includeVirtual = false}) async => throw 'probe failed',
 );
 
-/// 造一条可配置、空闲的候选（[seen] 回溯 lastSeen，供时效标注用例）。
+/// Creates an idle configurable candidate; [seen] can backdate lastSeen for age tests.
 DiscoveryCandidate sampleCandidate({
   String candidateId = 'dev-1',
   String? macSuffix = 'AABBCC',
@@ -547,12 +547,12 @@ DiscoveryCandidate sampleCandidate({
   signal: -58,
 );
 
-/// 可翻转「设备不可达」的假 softAP 传输：信封层直接应答（无分片），
-/// 供 softAP 连接链的控制器/页面测试共用。
+/// Envelope-level softAP fake shared by controller/page tests, with switchable device
+/// unreachability and no fragmentation.
 final class FakeApTransport implements ProvTransport {
   FakeApTransport();
 
-  /// true 时所有请求抛 ap_unreachable（链路掉线信号）。
+  /// When true, every request throws ap_unreachable to signal link loss.
   bool dropped = false;
 
   int requests = 0;
@@ -613,7 +613,7 @@ final class FakeApTransport implements ProvTransport {
   Future<void> close() async {}
 }
 
-/// 记录调用的假 joiner：capture 固定返回原网快照，join 可注入失败。
+/// Recording joiner; capture returns a fixed Wi-Fi snapshot and join can fail.
 final class FakeApJoiner implements ApJoiner {
   final joins = <String>[];
   final gatewayHosts = <String>[];
@@ -655,7 +655,7 @@ final class FakeApJoiner implements ApJoiner {
   }
 }
 
-/// AP-only 候选（legacy SSID 形态，连接链用原始 SSID join）。
+/// AP-only candidate with a legacy SSID, passed unchanged to join.
 DiscoveryCandidate apCandidate() => DiscoveryCandidate(
       candidateId: 'ap:NE101-P_BBC6DC',
       macSuffix: 'BBC6DC',
@@ -666,7 +666,8 @@ DiscoveryCandidate apCandidate() => DiscoveryCandidate(
       lastSeen: DateTime.now(),
     );
 
-/// 轮询等待异步条件成立（机器与流的事件投递晚于同步相位变化）。
+/// Polls an async condition because machine and stream events arrive after synchronous
+/// phase changes.
 Future<void> until(
   bool Function() condition, [
   String because = 'condition not met',

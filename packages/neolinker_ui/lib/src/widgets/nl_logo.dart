@@ -3,11 +3,12 @@ import 'package:flutter/material.dart';
 import '../tokens.dart';
 import '../theme.dart';
 
-/// 品牌标「链·N」：N 的对角线在中心断开，由节点圆续接——正在建立的链路。
+/// Chain-N brand mark: a central node bridges the broken diagonal, representing a link
+/// being established.
 ///
-/// - 单墨成立：accent 只允许出现在中心节点；
-/// - 尺寸 < 26 自动切换简化形（连续对角线），保证 16/22px 可辨；
-/// - [onPrimary] 用于主色砖反白场景，节点取砖面（暗/亮）对应的 accent 令牌。
+/// Only the central node may use accent color. Below size 26, use a continuous diagonal
+/// for 16/22px legibility. [onPrimary] reverses the mark on a tile with the appropriate
+/// light/dark accent.
 class NLLogo extends StatelessWidget {
   const NLLogo({super.key, this.size = 22, this.onPrimary = false});
 

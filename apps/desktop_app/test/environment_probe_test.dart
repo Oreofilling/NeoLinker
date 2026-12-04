@@ -8,7 +8,7 @@ import 'package:desktop_app/services/mac_wlan.dart'
     show MacLocationStatus;
 import 'package:flutter_test/flutter_test.dart';
 
-// 一块物理网卡的可枚举替身（CT-Disc 腿确定性可用）。
+// Inject a physical adapter so CT-Disc readiness is deterministic.
 Future<List<NicEndpoint>> nicList({bool includeVirtual = false}) async => [
       NicEndpoint(
         interfaceName: 'Ethernet',
@@ -19,10 +19,10 @@ Future<List<NicEndpoint>> nicList({bool includeVirtual = false}) async => [
 
 void main() {
   group('parseNetAdapters', () {
-    test('多网卡数组输出', () {
+    test('parses an array of multiple adapters', () {
       const jsonText =
           '[{"Name":"Wi-Fi","Status":"Up","PhysicalMediaType":"Native 802.11"},'
-          '{"Name":"以太网","Status":"Disconnected","PhysicalMediaType":"802.3"}]';
+          '{"Name":"\u4ee5\u592a\u7f51","Status":"Disconnected","PhysicalMediaType":"802.3"}]';
       final adapters = parseNetAdapters(jsonText);
 
       expect(adapters, hasLength(2));
@@ -32,7 +32,7 @@ void main() {
       expect(adapters[1].mediaType, '802.3');
     });
 
-    test('单网卡时 ConvertTo-Json 输出对象而非数组', () {
+    test('accepts a single adapter object from ConvertTo-Json', () {
       const jsonText =
           '{"Name":"Wi-Fi","Status":"Disabled","PhysicalMediaType":"Native 802.11"}';
       final adapters = parseNetAdapters(jsonText);
@@ -41,7 +41,7 @@ void main() {
       expect(adapters!.single.status, 'Disabled');
     });
 
-    test('不可解析输出返回 null', () {
+    test('returns null for invalid adapter output', () {
       expect(parseNetAdapters('not json'), isNull);
     });
   });
@@ -52,7 +52,7 @@ void main() {
       String status = 'Up',
     }) => NetAdapterInfo(name: 'Wi-Fi', status: status, mediaType: mediaType);
 
-    test('有已启用的无线网卡 → available', () {
+    test('enabled wireless adapter makes AP available', () {
       final entry = apChannelReadiness([
         adapter(mediaType: '802.3'),
         adapter(status: 'Disconnected'),
@@ -61,13 +61,13 @@ void main() {
       expect(entry.reason, 'ready');
     });
 
-    test('无线网卡全被禁用 → limited（可修复）', () {
+    test('all wireless adapters disabled makes AP limited and repairable', () {
       final entry = apChannelReadiness([adapter(status: 'Disabled')]);
       expect(entry.capability, ChannelCapability.limited);
       expect(entry.reason, 'wlan_disabled');
     });
 
-    test('无无线网卡 → unavailable（呈现为能力限制）', () {
+    test('missing wireless adapter makes AP unavailable', () {
       final entry = apChannelReadiness([
         adapter(mediaType: '802.3', status: 'Up'),
       ]);
@@ -75,7 +75,7 @@ void main() {
       expect(entry.reason, 'no_wlan_adapter');
     });
 
-    test('探测失败（null）→ unavailable', () {
+    test('failed probe makes AP unavailable', () {
       final entry = apChannelReadiness(null);
       expect(entry.capability, ChannelCapability.unavailable);
       expect(entry.reason, 'adapter_probe_failed');
@@ -83,7 +83,7 @@ void main() {
   });
 
   group('DesktopEnvironmentProbe.probe', () {
-    test('BLE 就绪 + 有无线网卡 → 可继续，三通道齐备', () async {
+    test('ready BLE and WLAN allow all three discovery channels', () async {
       final probe = DesktopEnvironmentProbe(
         probeBle: () async => const CtEnvironmentReport(
           readiness: CtBleReadiness.ready,
@@ -104,14 +104,14 @@ void main() {
         report.channel(DiscoveryChannel.accessPoint)?.capability,
         ChannelCapability.available,
       );
-      // M5 起 CT-Disc 是真实网卡枚举腿：物理网卡在场即可用。
+      // CT-Disc probes real interfaces; a physical adapter makes it ready.
       expect(
         report.channel(DiscoveryChannel.ctDisc)?.capability,
         ChannelCapability.available,
       );
     });
 
-    test('AP 枚举受限但 BLE 可用仍可继续（验收：受限不是空列表）', () async {
+    test('limited AP does not block scanning when BLE is available', () async {
       final probe = DesktopEnvironmentProbe(
         probeBle: () async => const CtEnvironmentReport(
           readiness: CtBleReadiness.ready,
@@ -129,7 +129,7 @@ void main() {
       expect(ap.reason, 'adapter_probe_failed');
     });
 
-    test('BLE 探测抛异常按 transient 降级，不牵连其余通道', () async {
+    test('BLE probe exceptions degrade to transient without affecting other channels', () async {
       final probe = DesktopEnvironmentProbe(
         probeBle: () async => throw Exception('radio gone'),
         enumerateAdapters: () async => '[{"Name":"Wi-Fi","Status":"Up","PhysicalMediaType":"Native 802.11"}]',
@@ -148,7 +148,7 @@ void main() {
       );
     });
 
-    test('全部通道不可用 → 不可继续', () async {
+    test('all channels unavailable prevents scanning', () async {
       final probe = DesktopEnvironmentProbe(
         probeBle: () async => const CtEnvironmentReport(
           readiness: CtBleReadiness.poweredOff,

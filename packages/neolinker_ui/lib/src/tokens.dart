@@ -1,6 +1,5 @@
 // v7d design pass (2026-11): hand-tuned from the v6 generated baseline.
-// Source of truth is now docs/design-rules.md — do NOT regenerate with
-// tool/gen_tokens.py (the mockup HTML no longer reflects this token set).
+// Maintain these tokens by hand according to docs/design-rules.md.
 //
 // Surface model (v7d): page background sits one step below cards so
 // content lifts without shadows — light #F6F7F9 / dark #0B0D12; cards stay
@@ -9,7 +8,7 @@
 // (success/warning/error) never mix with it.
 import 'package:flutter/material.dart';
 
-/// 全量色彩令牌（亮/暗两套），经 ThemeExtension 注册；Widget 侧用 `context.nl.xxx` 访问。
+/// Light/dark colors registered as a ThemeExtension and accessed through context.nl.
 class NLColors extends ThemeExtension<NLColors> {
   const NLColors({
     required this.accentCyan,
@@ -317,7 +316,7 @@ class NLColors extends ThemeExtension<NLColors> {
         );
 }
 
-/// 圆角令牌（rem→logical px）。
+/// Corner radius tokens in logical pixels.
 abstract final class NLRadii {
   static const double radiusLg = 8;
   static const double radiusMd = 6;
@@ -325,8 +324,8 @@ abstract final class NLRadii {
   static const double radiusXl = 12;
 }
 
-/// 动画时长令牌（v7d: interaction motion stays in the 150–200ms band —
-/// anything slower reads "web", not desktop）。
+/// Animation duration tokens (interaction motion stays in the 150-200ms band;
+/// anything slower reads "web", not desktop).
 abstract final class NLDurations {
   static const fast = Duration(milliseconds: 150);
   static const normal = Duration(milliseconds: 300);

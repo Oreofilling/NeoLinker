@@ -1,7 +1,9 @@
-/// universal_ble 的 CtGattChannel 实现：连接、发现、MTU、订阅与读写。
+/// universal_ble implementation of CtGattChannel: connection, discovery, MTU,
+/// subscriptions, and I/O.
 ///
-/// Windows PoC 在打开本通道前先完成系统 bonding，避免 PairAsync 与服务
-/// 发现、CCCD 写入竞争；设备侧安全请求仍作为未配对客户端的兜底。
+/// Complete system bonding before opening this channel on Windows to avoid PairAsync
+/// racing service discovery or CCCD writes. Firmware security requests remain a
+/// fallback for unpaired clients.
 library;
 
 import 'dart:async';
@@ -13,8 +15,8 @@ import 'package:universal_ble/universal_ble.dart';
 import 'connect_retry.dart';
 import 'security_write_retry.dart';
 
-/// MTU 目标值：247 覆盖 device.info 单帧；Windows 在连接时自动协商，
-/// requestMtu 返回实际生效值。
+/// Target MTU 247 fits device.info in one frame. Windows negotiates on connection;
+/// requestMtu reports the effective value.
 const int kCtProvTargetMtu = 247;
 
 /// Both spellings of a 128-bit CT-Prov UUID as seen from universal_ble.
@@ -132,19 +134,18 @@ final class UniversalCtGattChannel implements CtGattChannel {
   final StreamController<int> _mtuChanges = StreamController<int>.broadcast();
   bool _closed = false;
 
-  /// open 阶段读到的 META（§4.3，明文可读，作为设备身份旁证）。
+  /// META read during open, unencrypted and used as supplementary device identity.
   final CtMetaInfo? meta;
 
-  /// 走完 §3 连接序列并返回就绪通道。任一步失败先回滚断开再抛错，
-  /// 不留半开连接。
+  /// Runs the connection sequence and returns a ready channel. Any failure disconnects
+  /// before rethrowing to avoid half-open links.
   ///
-  /// [onStep] 接收连接序列的分步进度（连接/枚举/META/订阅/MTU/安全策略），
-  /// 真机排障用：异常发生前的最后一条 step 即失败点。
+  /// [onStep] reports connection, discovery, META, subscription, MTU, and security
+  /// progress; the last step before an exception identifies failure.
   ///
-  /// Windows 端插件在连接瞬间一次性缓存 GATT 表，缓存坏掉（空表/陈旧
-  /// 句柄）后，后续任何基于它的操作（枚举校验、读、订阅）都会挂起或
-  /// 报错，重发现无效，必须断开重连整轮重试（见 [runWithConnectRetry]）。
-  /// 单轮失败自回滚，设备在断开后立刻重新广播，重连成本约 1-2 秒。
+  /// Windows caches GATT at connection. Empty/stale caches cannot be repaired by
+  /// rediscovery, so [runWithConnectRetry] disconnects and retries the full sequence.
+  /// Each failed attempt rolls back; the device resumes advertising immediately.
   static Future<UniversalCtGattChannel> open(
     String deviceId, {
     int targetMtu = kCtProvTargetMtu,
@@ -187,7 +188,8 @@ final class UniversalCtGattChannel implements CtGattChannel {
       }
       onStep?.call('open: gatt ok (${services.length} services)');
 
-      // §4.3：META 明文可读；读不到只降级（meta=null），不阻断连接。
+      // META is readable without encryption. Read failure degrades to meta=null without
+      // blocking connection.
       CtMetaInfo? meta;
       try {
         final raw = await UniversalBle.read(
@@ -212,10 +214,9 @@ final class UniversalCtGattChannel implements CtGattChannel {
       );
       onStep?.call('open: D2C subscribed');
 
-      // Windows 在连接时已自动协商 MTU，这里只是查询实际生效值；查询偶发
-      // 失败（GattSession 报错）不阻断连接：退守最小 MTU 23，本端发送按更小
-      // 分片继续。对端按链路实际 MTU 发送的分片可能大于本值——接收侧重组
-      // 器不校验非末片尺寸，不受影响（Android 端是真请求，失败同样退守 23）。
+      // Windows already negotiated MTU; query its effective value. If querying fails,
+      // send using the minimum MTU 23. The receiver accepts peer frames based on actual
+      // link MTU because it does not enforce nonfinal payload size.
       int mtu;
       try {
         mtu = await UniversalBle.requestMtu(deviceId, targetMtu);
@@ -225,8 +226,8 @@ final class UniversalCtGattChannel implements CtGattChannel {
       }
       onStep?.call('open: mtu=$mtu');
 
-      // §4.4：C2D 要求加密链路（Just Works）。Windows PoC 在 open 前完成
-      // 系统 bonding；设备端 SMP Security Request 是其他客户端的兜底。
+      // C2D requires an encrypted Just Works link. Windows bonds before open; firmware
+      // SMP Security Request remains a fallback for other clients.
       onStep?.call('open: security uses pre-established system bond');
 
       final channel = UniversalCtGattChannel._(
@@ -236,14 +237,14 @@ final class UniversalCtGattChannel implements CtGattChannel {
         meta,
         onStep,
       );
-      // 协商结果立刻播报，让传输层按新 MTU 重建重组器。
+      // Publish the negotiated MTU immediately so transport rebuilds its reassembler.
       channel._mtuChanges.add(mtu);
       return channel;
     } catch (_) {
       try {
         await UniversalBle.disconnect(deviceId);
       } catch (_) {
-        // 回滚失败不掩盖原始错误。
+        // Rollback failures must not hide the original error.
       }
       rethrow;
     }
@@ -255,7 +256,7 @@ final class UniversalCtGattChannel implements CtGattChannel {
   @override
   Stream<int> get mtuChanges => _mtuChanges.stream;
 
-  /// C2D 写入：默认 withResponse 写请求，与固件端 F_WRITE 权限一致。
+  /// C2D defaults to writes with response, matching firmware F_WRITE permissions.
   @override
   Future<void> writeC2d(List<int> frame) async {
     _ensureOpen();
@@ -290,14 +291,14 @@ final class UniversalCtGattChannel implements CtGattChannel {
     }
   }
 
-  /// D2C 指示流（广播；open 阶段已订阅）。
+  /// Broadcast D2C indications, subscribed during open.
   @override
   Stream<List<int>> get d2cFrames => UniversalBle.characteristicValueStream(
         _deviceId,
         _uuids.d2c,
       ).map((bytes) => bytes.toList());
 
-  /// 再次读取 META（一般用 open 阶段的 [meta] 即可）。
+  /// Rereads META; normally the [meta] captured during open is sufficient.
   Future<CtMetaInfo?> readMeta() async {
     _ensureOpen();
     final raw = await UniversalBle.read(
@@ -308,7 +309,7 @@ final class UniversalCtGattChannel implements CtGattChannel {
     return parseMeta(raw.toList());
   }
 
-  /// 退订 D2C 并断开链路（幂等）。
+  /// Unsubscribes D2C and disconnects idempotently.
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
@@ -319,13 +320,13 @@ final class UniversalCtGattChannel implements CtGattChannel {
         _uuids.d2c,
       );
     } catch (_) {
-      // 外设可能已经主动断链；清理保持幂等。
+      // The peripheral may have disconnected already; cleanup remains idempotent.
     }
     await _mtuChanges.close();
     try {
       await UniversalBle.disconnect(_deviceId);
     } catch (_) {
-      // 已断开的设备本来就处于期望终态。
+      // An already disconnected device is in the expected final state.
     }
   }
 

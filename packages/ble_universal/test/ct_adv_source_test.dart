@@ -2,8 +2,8 @@ import 'package:ble_adapter/ble_adapter.dart';
 import 'package:ble_universal/src/ct_adv_source.dart';
 import 'package:test/test.dart';
 
-/// NE301 广播协议字段（§4.2.2）：format_version 0x01、model_code 0x02、
-/// MAC 后缀 AA:BB:CC、flags 0x00。
+/// NE301 advertisement fields: format_version 0x01, model_code 0x02, MAC suffix
+/// AA:BB:CC, flags 0x00.
 const List<int> kNe301Payload = [0x01, 0x02, 0xAA, 0xBB, 0xCC, 0x00];
 
 void main() {
@@ -80,7 +80,7 @@ void main() {
       expect(info.displayName, 'NE101-BBC6DC');
       expect(info.advertisedName, 'NE101-BBC6DC');
       expect(info.nameSource, NameSource.scanResponse);
-      // 广播负载未取到：字段可靠性标注为 false。
+      // Missing advertisement payload marks payload fields unreliable.
       expect(info.payloadFieldsReliable, isFalse);
       expect(info.busy, isNull);
       expect(info.provisionable, isNull);
@@ -90,7 +90,7 @@ void main() {
       final info = ctInfoFromName('XY-112233');
       expect(info, isNotNull);
       expect(info!.modelCode, isNull);
-      // 展示取名字型号段；注册与否由 modelCode 表达。
+      // Display uses the name's model segment; modelCode records registry membership.
       expect(info.modelCodeName, 'XY');
       expect(info.macSuffix, '112233');
       expect(info.displayName, 'XY-112233');
@@ -99,18 +99,18 @@ void main() {
     test('rejects non-conforming names', () {
       expect(ctInfoFromName(null), isNull);
       expect(ctInfoFromName(''), isNull);
-      expect(ctInfoFromName('ne101-bbc6dc'), isNull); // 小写
-      expect(ctInfoFromName('NE101-bbc6dc'), isNull); // 后缀小写
-      expect(ctInfoFromName('NE101-BBC6DCX'), isNull); // 后缀 7 位
-      expect(ctInfoFromName('NE101-BBC6D'), isNull); // 后缀 5 位
-      expect(ctInfoFromName('N-BBC6DC'), isNull); // MODEL 过短
-      expect(ctInfoFromName('NE101BBC6DC'), isNull); // 缺连字符
-      expect(ctInfoFromName('NE101-P-BBC6DC'), isNull); // 双连字符
+      expect(ctInfoFromName('ne101-bbc6dc'), isNull); // Lowercase model.
+      expect(ctInfoFromName('NE101-bbc6dc'), isNull); // Lowercase suffix.
+      expect(ctInfoFromName('NE101-BBC6DCX'), isNull); // Seven-digit suffix.
+      expect(ctInfoFromName('NE101-BBC6D'), isNull); // Five-digit suffix.
+      expect(ctInfoFromName('N-BBC6DC'), isNull); // Model segment too short.
+      expect(ctInfoFromName('NE101BBC6DC'), isNull); // Missing hyphen.
+      expect(ctInfoFromName('NE101-P-BBC6DC'), isNull); // Two hyphens.
     });
   });
 
   group('fillModelFromName', () {
-    // Service Data 解析成功但 model_code 未注册的形态（负载字段可靠）。
+    // Reliable Service Data with an unregistered model_code.
     CtDiscoveredDevice parsedWithUnknownCode() {
       final adv = <int>[
         0x02, 0x01, 0x06, 0x17, 0x21, ...kCtProvServiceUuidLe, //
@@ -124,7 +124,7 @@ void main() {
     test('fills the display model from a conforming name', () {
       final filled = fillModelFromName(parsedWithUnknownCode(), 'EK410-A1B2C3');
       expect(filled.modelCodeName, 'EK410');
-      // 负载字段仍以 Service Data 为准。
+      // Service Data remains authoritative for payload fields.
       expect(filled.modelCode, 0x3C);
       expect(filled.macSuffix, 'A1B2C3');
       expect(filled.payloadFieldsReliable, isTrue);

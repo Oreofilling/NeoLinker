@@ -1,35 +1,38 @@
-/// GATT 分片族向量：§5 的 5 字节分片头、组包规则与违规输入。
-/// `fragment_payload_max = ATT_MTU - 3 - 5`；v2.0 分片层无 CRC。
+/// GATT vectors cover five-byte headers, assembly rules, and invalid frames.
+/// fragment_payload_max = ATT_MTU - 3 - 5; v2.0 has no fragment CRC.
 library;
 
 import 'dart:convert';
 import 'dart:math' as math;
 
-/// 分片重组的期望结果。
+/// Expected fragment assembly result.
 sealed class FragmentExpect {
   const FragmentExpect();
 }
 
-/// 重组成功：得到一个完整逻辑包（JSON 文本）。
+/// Successful assembly producing a complete JSON logical packet.
 final class Reassembled extends FragmentExpect {
   const Reassembled({required this.packetKind, required this.messageId, required this.jsonText});
 
-  /// 逻辑包类型：请求 / 响应 / 事件（字段值为 §5 packet_kind 对应的协议 token）。
+  /// Protocol packet kind: request, response, or event.
   final String packetKind;
   final int messageId;
   final String jsonText;
 }
 
-/// 重组必须失败并丢弃当前组包缓冲。reason 对应 §5 的终止条件。
+/// Assembly must reject and discard its buffer; reason identifies the protocol
+/// termination condition.
 final class Rejected extends FragmentExpect {
   const Rejected(this.reason);
 
-  /// 拒绝理由：坏 magic / 未知类型 / 乱序 / 缺片 / 重复片 / 头部字段变化 /
-  /// 超过 4096 上限 / 组包不完整。字段值为跨端稳定的标识符，见各向量 expect。
+  /// Stable rejection reasons cover magic, kind, order, missing/duplicate frames,
+  /// header changes, the 4096-byte limit, and incomplete assembly. See vector
+  /// expectations.
   final String reason;
 }
 
-/// 分片向量：frames 为按到达顺序排列的 ATT 写入/指示负载（含 5B 头）。
+/// Fragment vector with ATT write/indication frames in arrival order, including
+/// five-byte headers.
 final class FragmentVector {
   const FragmentVector({
     required this.id,
@@ -46,7 +49,7 @@ final class FragmentVector {
   final FragmentExpect expect;
 }
 
-/// 分片头常量（§5）。
+/// Fragment header constants.
 const int kFragmentMagicVersion = 0xC1;
 const int kPacketKindRequest = 0x01;
 const int kPacketKindResponse = 0x02;
@@ -55,7 +58,7 @@ const int kPacketKindProtocolError = 0x7F;
 const int kFragmentHeaderSize = 5;
 const int kMaxLogicalPacketBytes = 4096;
 
-/// 把 JSON 文本按 MTU 切片为分片序列（非末片恰好 payload_max）。
+/// Slices JSON by MTU, filling payload_max for nonfinal fragments.
 List<List<int>> _frames({required int mtu, required int kind, required int messageId, required String jsonText}) {
   final bytes = utf8.encode(jsonText);
   final maxPayload = mtu - 3 - kFragmentHeaderSize;
@@ -70,12 +73,12 @@ List<List<int>> _frames({required int mtu, required int kind, required int messa
   return frames;
 }
 
-/// 构造总字节数恰为 [total] 的合法 config.set JSON（ASCII，填充 'A'）。
+/// Builds valid ASCII config.set JSON of exactly [total] bytes, padded with A.
 String _exactSizedJson(int total) {
   const head = '{"id":20,"op":"config.set","data":{"wifi":{"ssid":"';
   const tail = '"}}}';
   final pad = total - head.length - tail.length;
-  assert(pad >= 1, 'total 过小：$total');
+  assert(pad >= 1, 'total is too small: $total');
   return head + 'A' * pad + tail;
 }
 
@@ -86,35 +89,35 @@ const String _protocolErrorEvent =
 final List<FragmentVector> kFragmentVectors = [
   FragmentVector(
     id: 'frag-single-large-mtu',
-    description: '单分片：MTU 61（payload_max 53）下 41B 请求一片装下',
+    description: '41-byte request fits one frame at MTU 61 with payload_max 53',
     mtu: 61,
     frames: _frames(mtu: 61, kind: kPacketKindRequest, messageId: 7, jsonText: _deviceInfoReq),
     expect: Reassembled(packetKind: 'request', messageId: 7, jsonText: _deviceInfoReq),
   ),
   FragmentVector(
     id: 'frag-multi-mtu23',
-    description: 'MTU 23 基线：41B 请求切为 15/15/11 三片',
+    description: 'MTU 23 baseline splits 41 bytes into 15/15/11',
     mtu: 23,
     frames: _frames(mtu: 23, kind: kPacketKindRequest, messageId: 7, jsonText: _deviceInfoReq),
     expect: Reassembled(packetKind: 'request', messageId: 7, jsonText: _deviceInfoReq),
   ),
   FragmentVector(
     id: 'frag-max-3825-mtu23',
-    description: 'MTU 23 最大合法消息：255 片 × 15B = 3825B（fragment_count 上限可达的极限）',
+    description: 'MTU 23 limit: 255 fragments of 15 bytes, totaling 3825 bytes',
     mtu: 23,
     frames: _frames(mtu: 23, kind: kPacketKindRequest, messageId: 9, jsonText: _exactSizedJson(3825)),
     expect: Reassembled(packetKind: 'request', messageId: 9, jsonText: _exactSizedJson(3825)),
   ),
   FragmentVector(
     id: 'frag-oversize-4302',
-    description: '协议违规发送方：MTU 247 下 18 片 × 239B = 4302B > 4096 上限，接收端必须拒绝',
+    description: 'Reject 18 fragments of 239 bytes at MTU 247: 4302 exceeds 4096',
     mtu: 247,
     frames: _frames(mtu: 247, kind: kPacketKindRequest, messageId: 3, jsonText: _exactSizedJson(4302)),
     expect: const Rejected('oversized'),
   ),
   FragmentVector(
     id: 'frag-response-kind',
-    description: 'RESPONSE 逻辑包多片重组（MTU 23）',
+    description: 'Multi-frame RESPONSE assembly at MTU 23',
     mtu: 23,
     frames: _frames(
       mtu: 23,
@@ -134,14 +137,14 @@ final List<FragmentVector> kFragmentVectors = [
   ),
   FragmentVector(
     id: 'frag-event-kind',
-    description: 'EVENT 单片：protocol.error 异步事件（MTU 131）',
+    description: 'Single-frame protocol.error EVENT at MTU 131',
     mtu: 131,
     frames: _frames(mtu: 131, kind: kPacketKindEvent, messageId: 2, jsonText: _protocolErrorEvent),
     expect: Reassembled(packetKind: 'event', messageId: 2, jsonText: _protocolErrorEvent),
   ),
   FragmentVector(
     id: 'frag-bad-magic',
-    description: '第二片 magic_version=0xC0：丢弃组包缓冲，可上报 INVALID_MESSAGE',
+    description: 'Second-frame magic 0xC0 discards assembly and may report INVALID_MESSAGE',
     mtu: 23,
     frames: () {
       final f = _frames(mtu: 23, kind: kPacketKindRequest, messageId: 7, jsonText: _deviceInfoReq);
@@ -152,7 +155,7 @@ final List<FragmentVector> kFragmentVectors = [
   ),
   FragmentVector(
     id: 'frag-unknown-packet-kind',
-    description: '首片 packet_kind=0x7E：未知类型，丢弃组包缓冲',
+    description: 'Unknown first-frame packet kind 0x7E discards assembly',
     mtu: 23,
     frames: () {
       final f = _frames(mtu: 23, kind: kPacketKindRequest, messageId: 7, jsonText: _deviceInfoReq);
@@ -163,7 +166,7 @@ final List<FragmentVector> kFragmentVectors = [
   ),
   FragmentVector(
     id: 'frag-out-of-order',
-    description: '片序颠倒（index 1 先于 0 到达）：终止组包',
+    description: 'Out-of-order index 1 before 0 aborts assembly',
     mtu: 23,
     frames: () {
       final f = _frames(mtu: 23, kind: kPacketKindRequest, messageId: 7, jsonText: _deviceInfoReq);
@@ -173,7 +176,7 @@ final List<FragmentVector> kFragmentVectors = [
   ),
   FragmentVector(
     id: 'frag-missing-last',
-    description: 'fragment_count=3 但末片永不到达：组包超时/不完整',
+    description: 'Three-fragment message missing its final frame remains incomplete',
     mtu: 23,
     frames: () {
       final f = _frames(mtu: 23, kind: kPacketKindRequest, messageId: 7, jsonText: _deviceInfoReq);
@@ -183,7 +186,7 @@ final List<FragmentVector> kFragmentVectors = [
   ),
   FragmentVector(
     id: 'frag-duplicate-index',
-    description: 'index 0 重复到达：终止组包',
+    description: 'Duplicate index 0 aborts assembly',
     mtu: 23,
     frames: () {
       final f = _frames(mtu: 23, kind: kPacketKindRequest, messageId: 7, jsonText: _deviceInfoReq);
@@ -193,7 +196,7 @@ final List<FragmentVector> kFragmentVectors = [
   ),
   FragmentVector(
     id: 'frag-header-changed',
-    description: '同 message_id 中途 fragment_count 变化（3→2）：头部字段变化，终止组包',
+    description: 'Changing fragment_count from 3 to 2 mid-message aborts assembly',
     mtu: 23,
     frames: () {
       final f = _frames(mtu: 23, kind: kPacketKindRequest, messageId: 7, jsonText: _deviceInfoReq);

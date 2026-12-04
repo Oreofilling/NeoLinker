@@ -1,9 +1,9 @@
-/// 配置流程控制器（M2-4）：把统一状态机、发现注册表、发现源、环境
-/// 探测与会话客户端组装成 UI 可订阅的 [ChangeNotifier]。
+/// Provisioning controller combining the state machine, discovery registry and sources,
+/// environment probe, and session client into a UI-observable [ChangeNotifier].
 ///
-/// 页面不直接驱动状态机，也不直接触碰适配器；控制器是唯一编排点：
-/// 迁移合法性由机器保证，控制器负责把异步链路结果翻译成机器事件，
-/// 并对迟到事件按当前相位过滤（机器对非法迁移直接抛错）。
+/// Pages use this controller to orchestrate adapters. It translates async results into
+/// machine events and filters late events by phase; the machine rejects illegal
+/// transitions.
 library;
 
 import 'dart:async';
@@ -15,8 +15,8 @@ import 'package:ct_disc_adapter/ct_disc_adapter.dart';
 import 'package:ct_prov_core/ct_prov_core.dart' show ProvTransport;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show Widget;
-// 能力侧的 ConfigSection 与 communication_domain 节类型重名：控制器
-// 语境里 ConfigSection 一律指节草稿，能力节只经 capabilities.sections 迭代。
+// Both capability and domain packages define ConfigSection. Here it means a section
+// draft; capability sections are accessed through capabilities.sections.
 import 'package:provisioning_session/provisioning_session.dart'
     hide ConfigSection;
 import 'package:softap_transport/softap_transport.dart';
@@ -27,7 +27,7 @@ import '../services/environment_probe.dart';
 import '../services/mac_wlan.dart';
 import 'section_editing.dart';
 
-/// 把桌面端环境探测与三路通道状态映射进会话状态机。
+/// Maps desktop environment and three-channel readiness into the session machine.
 class ProvisioningController extends ChangeNotifier {
   ProvisioningController({
     DesktopEnvironmentProbe? environmentProbe,
@@ -95,13 +95,13 @@ class ProvisioningController extends ChangeNotifier {
     });
   }
 
-  /// 扫描窗口：超过仍无候选 → scanEmpty。
+  /// Scan window; expiration without candidates enters scanEmpty.
   final Duration scanTimeout;
 
-  /// 候选淘汰窗口（与扫描任务同生命周期，不落盘）。
+  /// Candidate expiry window, scoped to the scan task and never persisted.
   final Duration ttl;
 
-  /// 自检通过后的自动进入扫描倒计时（0 = 立即进入，测试用）。
+  /// Automatic scan countdown after self-check; zero starts immediately in tests.
   final Duration selfCheckHold;
 
   /// Sweep tick period for candidate expiry (shortened in tests).
@@ -148,8 +148,8 @@ class ProvisioningController extends ChangeNotifier {
   CtGattChannel? _channel;
   CtSessionClient? _session;
 
-  /// softAP 链状态：加入设备热点前的原 Wi-Fi 快照（_apRestoreValid 标记
-  /// 本次会话是否真的动过 radio——没加入就不该恢复）。
+  /// Wi-Fi snapshot before joining a device hotspot. _apRestoreValid tracks whether
+  /// this session actually changed the radio and needs restoration.
   WlanRestorePoint? _apRestore;
   bool _apRestoreValid = false;
 
@@ -197,21 +197,21 @@ class ProvisioningController extends ChangeNotifier {
   /// idempotent redelivery).
   bool linkLostDuringDelivery = false;
 
-  /// 自检结果（首次完成后保持，供各页展示通道状态）。
+  /// Latest completed self-check report, shared across pages.
   EnvironmentCheckReport? environmentReport;
 
-  /// 上次自检完成时刻（页面渲染「上次检测」戳——重检后行值可能不变，
-  /// 时间戳证明检测确实跑过）。
+  /// Last completed self-check time. The timestamp confirms a repeat probe ran even
+  /// when readiness values remain identical.
   DateTime? selfCheckAt;
 
-  /// 自检是否正在执行（页面骨架态）。
+  /// Whether a self-check is running, for the page loading state.
   bool get selfChecking => _selfChecking;
   bool _selfChecking = false;
 
-  /// 自检通过后的倒计时剩余秒数（null = 未在倒计时：未开始/已停留/已进入）。
+  /// Countdown seconds; null means not started, held, or already entered scanning.
   int? selfCheckCountdown;
 
-  /// 用户已选择停留在自检页（倒计时被取消，等待「立即扫描」）。
+  /// The user held the self-check page, cancelling automatic scan entry.
   bool get selfCheckHeld => _selfCheckHeld;
   bool _selfCheckHeld = false;
   Timer? _selfCheckTimer;
@@ -225,10 +225,10 @@ class ProvisioningController extends ChangeNotifier {
   static const Duration _walkStep = Duration(milliseconds: 600);
   bool _disposed = false;
 
-  /// 最近一次问题（连接/能力/下发失败与协议错误）。
+  /// Latest connection, capability, delivery, or protocol problem.
   SessionProblem? lastProblem;
 
-  /// 连接序列的分步进度（骨架屏进度行，最新在末尾）。
+  /// Connection progress steps in arrival order, newest last.
   final List<String> connectSteps = <String>[];
 
   /// Wall-clock stamp per [connectSteps] entry (v7d timeline: per-step
@@ -320,9 +320,9 @@ class ProvisioningController extends ChangeNotifier {
     SessionPhase.cleaning => 'scan',
   };
 
-  /// 环境自检（A2 修复：任意相位都可重新检测）。仍在自检相位时按结果驱动
-  /// 状态机——通过则倒计时进入扫描（可停留），阻塞则停留本页；已离开自检
-  /// 相位（中途回访）时只刷新报告，不迁移相位。
+  /// Rechecks the environment from any phase. During selfChecking, a passing result
+  /// starts the cancellable scan countdown; failure stays on the page. Later visits
+  /// refresh the report without transitioning.
   Future<void> runSelfCheck() async {
     if (_selfChecking) return;
     _selfChecking = true;
@@ -410,8 +410,8 @@ class ProvisioningController extends ChangeNotifier {
     await walked.future;
   }
 
-  /// 停留自检页：取消倒计时与通道走查（A1：留时间检查环境与通道明细；
-  /// v6：走查期间点击同样立即停留，通道全部展开为最终结果）。
+  /// Holds the self-check page, cancelling countdown and channel walkthrough. All
+  /// channels immediately show their final results.
   void stayOnSelfCheck() {
     if (selfCheckCountdown == null && selfCheckWalkIndex < 0) return;
     _cancelSelfCheckHold();
@@ -419,7 +419,7 @@ class ProvisioningController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 立即（或倒计时到点）进入扫描。
+  /// Enters scanning immediately or when the countdown expires.
   void startScanNow() {
     if (_machine.phase != SessionPhase.selfChecking) return;
     _cancelSelfCheckHold();
@@ -444,9 +444,9 @@ class ProvisioningController extends ChangeNotifier {
     if (walked != null && !walked.isCompleted) walked.complete();
   }
 
-  /// 从候选列表选定设备：进入连接链（配对 → 通道 → 会话 → 读能力）。
-  /// [viaWeb] 只对 softAP 链生效：join 成功后不开 CT-Prov 会话，改为
-  /// 打开设备网页并保持链路（web 模式）。
+  /// Selects a candidate and runs pairing, channel setup, session setup, and capability
+  /// reads. For softAP, [viaWeb] opens the device page after joining and holds the link
+  /// without a CT-Prov session.
   Future<void> selectCandidate(
     DiscoveryCandidate candidate, {
     bool viaWeb = false,
@@ -494,7 +494,7 @@ class ProvisioningController extends ChangeNotifier {
     final deviceId =
         _bleDeviceIds[_mergeKeyOf(candidate)] ?? candidate.candidateId;
 
-    // 第一段：系统配对 + GATT 通道 → 失败按连接错误处理。
+    // Stage one: system pairing and GATT setup; failures are connection errors.
     CtGattChannel channel;
     try {
       onStep('pairing');
@@ -512,7 +512,7 @@ class ProvisioningController extends ChangeNotifier {
     if (_machine.phase != SessionPhase.connecting) return;
     _machine.transportReady();
 
-    // 第二段：会话 → device.info → capabilities → 失败按能力错误处理。
+    // Stage two: session, device.info, capabilities; failures are capability errors.
     final session = CtSessionClient(channel);
     _session = session;
     try {
@@ -540,9 +540,9 @@ class ProvisioningController extends ChangeNotifier {
     }
   }
 
-  /// softAP 连接链：记住当前 Wi-Fi → wlanapi 加入设备热点（开放网络临时
-  /// profile）→ HTTP 传输 → 与 BLE 同一套会话/能力读取。链路释放
-  /// （含恢复原 Wi-Fi）统一走 [_releaseLink]，与机器的错误/清理钩子同点。
+  /// SoftAP flow: snapshot Wi-Fi, join the device hotspot using wlanapi, create HTTP
+  /// transport, then use the BLE session/capability sequence. [_releaseLink] handles
+  /// cleanup and Wi-Fi restoration through the machine hooks.
   Future<void> _connectChainOverSoftAp(
     DiscoveryCandidate candidate,
     void Function(String step) onStep,
@@ -607,7 +607,7 @@ class ProvisioningController extends ChangeNotifier {
       _session = session;
       _machine.transportReady();
 
-      // 第二段与 BLE 相同：会话 → device.info → capabilities。
+      // Same second stage as BLE: session, device.info, capabilities.
       try {
         await session.open();
         if (_machine.phase != SessionPhase.readingCapabilities) return;
@@ -650,7 +650,7 @@ class ProvisioningController extends ChangeNotifier {
   String _apFailureReason(Object error) =>
       error is SoftapTransportException ? error.code : 'capabilities_failed';
 
-  /// 连接/能力失败后返回候选列表（候选保留，可直接重选）。
+  /// Returns to retained candidates after a connection or capability failure.
   void switchCandidate() {
     if (_machine.phase != SessionPhase.connectionError &&
         _machine.phase != SessionPhase.capabilityError) {
@@ -660,9 +660,9 @@ class ProvisioningController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 连接/能力失败后原候选立即重试（NE101 断开后仍在配置模式，重试链
-  /// 与首次选择完全一致）。保留上次选择的 web/配置模式——失败重试不该
-  /// 悄悄换交互面。
+  /// Retries the same candidate immediately using the original web/provisioning mode.
+  /// NE101 remains in configuration mode after disconnect, so the initial connection
+  /// sequence can be reused.
   Future<void> retryConnect() async {
     final candidate = selectedCandidate;
     if (candidate == null) return;
@@ -768,8 +768,9 @@ class ProvisioningController extends ChangeNotifier {
     linkReconnectFailed = false;
     notifyListeners();
     try {
-      // 链路按通道重建：BLE 走配对+GATT；softAP 重新加入设备热点（复用
-      // 首连时捕获的恢复点——此刻的 radio 状态不是恢复目标）。
+      // Rebuild by channel: pairing/GATT for BLE, hotspot join for softAP. Reuse the
+      // original Wi-Fi restore point; the current radio state is not the restore
+      // target.
       if (candidate.channels.contains(DiscoveryChannel.ble)) {
         final deviceId =
             _bleDeviceIds[_mergeKeyOf(candidate)] ?? candidate.candidateId;
@@ -1229,10 +1230,9 @@ class ProvisioningController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 候选清扫计时器随相位：扫描/结果期保持运转。v6 连续扫描语义下两相
-  /// 位都做超时淘汰（设备仍在广播会重新入表）；结果相位条目全部过期时
-  /// 自动重开扫描窗口（cleanup → scanning），列表不会停在空快照上；时
-  /// 龄标注的重绘也由本计时器驱动。
+  /// Runs candidate expiry and age-label repainting during scanning and results.
+  /// Advertising devices can reappear. If all result candidates expire, cleanup reopens
+  /// scanning instead of leaving an empty snapshot.
   void _syncSweepTimer(SessionPhase phase) {
     final active =
         phase == SessionPhase.scanning ||
@@ -1246,7 +1246,7 @@ class ProvisioningController extends ChangeNotifier {
     _sweepTimer = Timer.periodic(sweepInterval, (_) {
       _syncApBlocker();
       if (_machine.phase == SessionPhase.scanning) {
-        // 候选超时刷新：超过 ttl 未再见到即移除（设备仍在广播会重新入表）。
+        // Remove candidates unseen beyond their TTL; advertising devices can reappear.
         // CT-Disc legs carry their own liveness map and hold 30 s
         // (kCtDiscChannelTimeout, v1.2.0 §5); the default ttl still
         // governs rows without per-channel timestamps.
@@ -1262,7 +1262,7 @@ class ProvisioningController extends ChangeNotifier {
           notifyListeners();
         }
       } else if (_machine.phase == SessionPhase.resultsAvailable) {
-        // 连续扫描：结果期同样按通道 ttl 淘汰；全部淘汰后重开扫描窗口。
+        // Apply channel TTLs to results too; reopen scanning when every row expires.
         _registry.sweepExpired(
           DateTime.now(),
           ttl: ttl,
@@ -1312,9 +1312,9 @@ class ProvisioningController extends ChangeNotifier {
     unawaited(_refreshAfterApBlocker());
   }
 
-  /// 进入扫描相位：新任务用新注册表；连续扫描——出候选不停源，射频
-  /// 持续静默监听，设备上线/下线直接反映在列表里（停源只发生在选定
-  /// 候选、超时进入空态或会话清理时）。
+  /// Starts scanning with a fresh registry for a new task. Discovery continues after
+  /// candidates arrive so arrivals and departures update live. Stop only for selection,
+  /// scan timeout, or session cleanup.
   void _startScan() {
     _stopScanTasks();
     _registry = DiscoveryRegistry();
@@ -1334,7 +1334,7 @@ class ProvisioningController extends ChangeNotifier {
     _scanTimer = Timer(scanTimeout, () {
       if (_machine.phase == SessionPhase.scanning) {
         _machine.reportScanTimeout();
-        // 空结果同样回收底层资源（候选超时刷新验收点）。
+        // Empty results must release the underlying discovery resources too.
         unawaited(_stopSources());
         notifyListeners();
       }
@@ -1342,8 +1342,8 @@ class ProvisioningController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 源启动失败（权限/射频在开扫瞬间变化）不外抛：立即按空结果收敛
-  /// 并记录问题，不让界面悬在扫描态干等超时。Only reached when no
+  /// Handle source startup failures by recording a problem and entering the empty
+  /// result state instead of waiting for the scan timeout. Only reached when no
   /// source could start: while other channels remain, the composite
   /// keeps the scan running without the one that failed.
   Future<void> _startSourceGuarded() async {
@@ -1388,13 +1388,13 @@ class ProvisioningController extends ChangeNotifier {
     }
   }
 
-  /// 停止发现源与扫描定时器（注册表候选保留）。
+  /// Stops discovery sources and scan timers while retaining candidates.
   Future<void> _stopSources() async {
     _stopScanTasks();
     try {
       await _source.stop();
     } catch (_) {
-      // 源可能未启动；停源幂等。
+      // A source may never have started; stopping must be idempotent.
     }
   }
 
@@ -1422,9 +1422,9 @@ class ProvisioningController extends ChangeNotifier {
     await _releaseSoftAp();
   }
 
-  /// softAP 链收尾：会话 dispose 已关传输；把 radio 还给加入前的 Wi-Fi
-  /// （没有快照或没有 profile 就断开设备热点）。恢复尽力而为——机器
-  /// 钩子要求可重入，恢复失败不得阻断清理流。
+  /// After session disposal closes HTTP transport, restore the previous Wi-Fi or
+  /// disconnect the device hotspot if no profile was saved. Restoration is best effort
+  /// and reentrant; failures must not block cleanup.
   Future<void> _releaseSoftAp() async {
     final joined = _apRestoreValid;
     _apRestoreValid = false;
@@ -1438,8 +1438,8 @@ class ProvisioningController extends ChangeNotifier {
     }
   }
 
-  /// softAP 会话没有推送式链路状态流：设备 HTTP 不可达（用户走远、设备
-  /// 休眠、系统切网）就是掉线信号，映射到与 BLE 相同的 linkLost 流。
+  /// SoftAP has no pushed link-state stream. HTTP unreachability due to distance,
+  /// sleep, or a network switch maps to the same linkLost flow as BLE.
   bool _isApLinkDrop(Object error) =>
       error is SoftapTransportException &&
       error.error == SoftapTransportError.apUnreachable;

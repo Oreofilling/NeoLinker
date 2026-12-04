@@ -1,5 +1,5 @@
 name: provisioning_session
-description: 配置会话状态机（M2 填充迁移与资源释放）
+description: Provisioning session state machine and CT-Prov client orchestration.
 publish_to: none
 version: 0.1.0
 environment:

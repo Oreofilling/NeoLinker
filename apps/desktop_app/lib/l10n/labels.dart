@@ -2,8 +2,8 @@ import 'package:communication_domain/communication_domain.dart';
 
 import 'app_localizations.dart';
 
-/// 导航组 / 导航项 / 页面标题 的本地化查表（键 → ARB 文案）。
-/// 页面标题复用导航词条，避免两套译文漂移。
+/// Maps navigation groups, items, and page titles to ARB copy. Page titles reuse
+/// navigation labels to keep translations consistent.
 extension NavL10n on AppLocalizations {
   String groupLabel(String key) => switch (key) {
         'navGroupFlow' => navGroupFlow,
@@ -42,7 +42,7 @@ extension NavL10n on AppLocalizations {
         _ => name,
       };
 
-  /// Form field label by wire field name (CT_CONFIG_SCHEMA.md).
+  /// Form field label by wire field name (docs/ct-config-schema.md).
   String fieldLabel(String field) => switch (field) {
         'ssid' => formFieldSsid,
         'password' => formFieldPassword,

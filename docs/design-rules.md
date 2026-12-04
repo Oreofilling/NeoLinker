@@ -1,99 +1,100 @@
-# NeoLinker Desktop 界面设计规则（v7d）
+# NeoLinker desktop design rules
 
-> 2026-11 v7d 设计轮定稿。本文是 tokens.dart（`packages/neolinker_ui/lib/src/tokens.dart`）
-> 之外唯一的规则真源：tokens 定义**值**，这里定义**怎么用**。两者冲突时以本文为准并回改 tokens。
-> `tool/gen_tokens.py` 已退役 —— tokens 手工维护，重新生成会覆盖本规则的取值。
+Reviewed against the current implementation on 2026-12-03. Color and motion
+values live in `packages/neolinker_ui/lib/src/tokens.dart`, maintained by
+hand. This document defines usage; update both together when design changes.
 
-## 1. 表面层级（三级）
+## 1. Surfaces
 
-| 层 | 亮色 | 暗色 | 用途 |
-|---|---|---|---|
-| 页面背景 `background` | `#F6F7F9` | `#0B0D12` | 内容区底色 |
-| 侧栏 `sidebar` | `#FAFAFB` | `#0D1016` | 导航列，介于背景与卡片之间 |
-| 卡片 `card` | `#FFFFFF` | `#12151B` | 可点击模块、重要结果、表单容器 |
-| 悬停面 `hoverBg` / 输入悬停 | `#F1F2F4` | `#191D24` | 行悬停、列表悬停 |
+| Surface | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `background` | `#F6F7F9` | `#0B0D12` | Page content background |
+| `sidebar` | `#FAFAFB` | `#0D1016` | Navigation column |
+| `card` | `#FFFFFF` | `#12151B` | Interactive modules, important results, forms |
+| `hoverBg` | `#F1F2F4` | `#191D24` | Hovered rows and input surfaces |
 
-- 内容靠底色差浮起，**卡片不加阴影**。
-- 阴影只属于浮层：弹窗、popover 用 `NLShadows.overlay`（`NLCard(elevated: true)`）。
-- 暗色边框 `#262B34`，悬停加深 `#343B46`；亮色边框为前景 11%/18% alpha。
+Content lifts through surface contrast. Cards have no shadows; dialogs and
+popovers may use `NLShadows.overlay` through `NLCard(elevated: true)`.
+Dark borders use `#262B34`, darkening to `#343B46` on hover. Light borders
+use foreground alpha at 11%/18%.
 
-## 2. 品牌青色（唯一的焦点色）
+## 2. Focus and status
 
-青色 `#00919B`（暗色 `#14BBC2`）只承担**焦点/选中/进行中**语义：
+Brand cyan (`#00919B` light, `#14BBC2` dark) identifies focus, selection, and
+current progress: sidebar markers, scan radar, focused inputs/buttons,
+selected rows, and links. Selected rows use a 3px cyan edge and
+`accentCyanBg`; focus rings use 1.5px spread without blur.
 
-- 侧栏当前项：3px 左边条 + 浅青底（`accentCyanBg`）
-- 扫描雷达与连接进度的当前步（脉冲点/时间线）
-- 输入框焦点边框、按钮键盘焦点环（1.5px spread，无 blur）
-- 当前步骤、选中设备行（浅青底 + 左青条）
-- 文本链接
+Primary buttons stay monochrome, reversed in dark mode. Success green,
+warning amber, and error red represent status independently of focus.
 
-**主按钮保持深黑**（暗色反白），不用青色。状态色（绿成功/琥珀警告/红错误）
-与品牌色严格互斥：状态永远不冒充焦点，焦点永远不携带状态含义。
+## 3. Card budget
 
-## 3. 卡片预算（减少「到处都是框」）
+Use full cards for clickable modules, important results, exceptional states,
+and form containers. Ordinary lists use divided rows; large sections use
+whitespace. Avoid nested cards. Payload previews use a bordered code box.
+Errors use `errorBg` with a 3px red leading edge. Empty states use one
+bordered container.
 
-完整卡片只给：**可点击模块、重要结果、异常状态、表单容器**。
-其余一律降级：
+## 4. Typography
 
-- 普通信息列表 → 分割线行（历史页是范本）
-- 大分区之间 → 留白，不画框
-- 卡片内**不嵌套卡片**；预览代码块用边框盒，不是卡片
-- 错误提示 → 浅红底（`errorBg`）+ 3px 左红条，不用带边框卡片
-- 空态保持一个边框盒，其余地方省框
+| NLType role | Size/style | Use |
+| --- | --- | --- |
+| `pageTitle` | 22 bold | Page headings |
+| `pageTitleSub` | 12.5 | Page descriptions |
+| `cardTitle` | 15 semibold | Card and section headings |
+| `body` | 13 | Body text and form labels |
+| `aux` | 11.5 | Hints and metadata |
+| `mono` | 11 JetBrains Mono | MAC suffixes, serials, wire fields, timestamps |
 
-## 4. 文字层级（NLType）
+NLType defines size, weight, and line height. Callers choose token colors
+with `copyWith(color: ...)`.
 
-| 级 | 规格 | 用途 |
-|---|---|---|
-| pageTitle | 22 Bold | 页面标题 |
-| pageTitleSub | 12.5 | 页面说明行 |
-| cardTitle | 15 Semibold | 卡片/节标题 |
-| body | 13 | 正文、表单标签 |
-| aux | 11.5 | 辅助提示、元数据 |
-| mono | 11 JetBrains Mono | MAC 后缀、序列号、协议字段、时间戳 |
+## 5. Sidebar
 
-字号/字重/行高由 NLType 固定，颜色是调用方的事（用 `copyWith(color:)`）。
+Use width 180 with 22px top spacing in the brand area. Active navigation
+has a 3px cyan leading edge, tinted background, and cyan icon; inactive
+items use `hoverBg` on hover. Keep version and BLE status in the footer.
+`pubspec.yaml` supplies native versions; `app_metadata.dart` mirrors the
+version for UI/exports and is checked by `app_metadata_test.dart`.
 
-## 5. 侧栏
+## 6. Discovery
 
-- 宽 180；品牌区上留白 22px
-- 当前项：3px 青左边条 + 浅青底 + 青色图标；非当前项悬停 `hoverBg`
-- 底部固定：版本号（mono，与 exe 版本资源同源 `app_metadata.dart`）+ BLE 状态点
+Show channel readiness in a compact row; expand three channel cards on
+request. The device table is the primary visual focus. Device rows enter
+with a 200ms fade/translation and use a gray hover surface. QR focus uses
+a cyan tint and 3px edge; all rows reserve the same edge space. Connection
+actions become filled primary buttons on hover.
 
-## 6. 扫描页
+## 7. Connection timeline
 
-- 通道环境 = 紧凑状态条（`BLE 可用 · AP 受限 · CT-Disc 不可用`），
-  「查看详情」按需展开三卡；设备表是第一视觉焦点
-- 设备行：入场淡入 + 上移（200ms）、悬停浅灰底、
-  QR 定位 = 浅青底 + 3px 左青条（所有行保留透明 3px 左边保持对齐）
-- 连接按钮悬停时才升为实心主按钮（静默列 → 指针下一个目标）
+Completed steps use green checks, the current step a cyan pulse, and pending
+steps gray circles. Connecting lines reflect completed progress. Show each
+step's elapsed time in monospace; a growing duration also diagnoses a
+stalled read. Failures use the error treatment from section 3.
 
-## 7. 连接页（诊断时间线）
+## 8. Configuration workspace
 
-纵向时间线：已完成绿勾 / 当前步青色脉冲点 / 未开始灰圈；
-连接线当前步之前绿色、之后发丝线。右侧每步耗时（mono），
-挂起的读会看到计时增长——这本身就是诊断信号。失败态用错误横幅（§3）。
+Place full-width session context above independently scrolling forms/module
+lists. The right panel is 344px wide and contains identity, payload preview,
+and the primary action at its bottom. Filled module rows have a 6px cyan
+dot in a fixed 8px slot. Below 940px, stack content in one shared scroll.
+Cancelling with entered values requires confirmation: continue editing or
+a destructive discard/exit action.
 
-## 8. 配置页（工作台）
+## 9. Interaction feedback
 
-- 上下文条全宽置顶；下方左列（表单/模块列表）独立滚动，
-  右栏 344px 常驻（设备信息 + 载荷预览），**主操作钉在右栏底部**
-- 已填模块行首显示 6px 青点（固定 8px 槽位保持对齐）
-- <940px 降级为单列堆叠（共享滚动）
-- 已填内容时「取消会话」必须确认：继续编辑（次按钮）/ 放弃并退出（红实心）
+Every interactive element needs hover, pressed, and keyboard-focus states.
+Filled actions overlay foreground at 8% on hover and 16% when pressed;
+outlined actions add fill and a stronger border. Use cyan focus rings and
+Enter/Space activation. Keep motion at 150-200ms using NLDurations and
+limit movement to transform, opacity, or border color. At most one looped
+animation per page should communicate active state.
 
-## 9. 桌面端状态反馈
+## 10. Results and history
 
-- 所有可点元素具备 hover / pressed / focus 三态；
-  实心变体悬停 = 前景 8% 叠色、按压 16%；描边变体悬停 = 填充 + 边框加深
-- 焦点环统一青色（§2）；Enter/Space 激活焦点按钮
-- 动效时长 150–200ms（`NLDurations.fast`），只动 transform/opacity/边框色
-- 每页至多一个循环动画（当前步脉冲/雷达），动画是状态信号不是装饰
-
-## 10. 结果页与历史页
-
-- 结果页主按钮 =「配置下一台设备」（产线循环的下一步），
-  旁边复制配置结果 / 导出记录，操作后标签换为「已复制 / 已导出」2s
-- 结果页显式身份块：设备名 / 序列号 / 型号 / 完成时间（全时间戳 mono）
-- 历史页标注「本次运行记录」生命周期（仅本次运行内，关闭应用即清空），
-  提供整表导出；空表时导出禁用
+The primary result action configures the next device. Adjacent copy/export
+actions show success feedback for two seconds. Show device name, serial,
+model, and full completion timestamp explicitly. History covers the current
+run only, clears on exit, and exports as a table; export is disabled when
+empty.

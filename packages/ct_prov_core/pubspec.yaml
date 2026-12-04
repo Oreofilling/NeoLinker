@@ -1,5 +1,5 @@
 name: ct_prov_core
-description: CT-Prov/1 v2.0 协议核心（分片重组/切片 + 信封编解码 + 操作与错误码）
+description: CT-Prov/1 v2.0 fragmentation, envelope codecs, operations, and error codes.
 publish_to: none
 version: 0.1.0
 environment:

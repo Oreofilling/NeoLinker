@@ -28,12 +28,12 @@ void main() {
         signal: signal,
       );
 
-  test('发现通道枚举为三路', () {
+  test('discovery defines three channels', () {
     expect(DiscoveryChannel.values.length, 3);
   });
 
-  group('DiscoveryRegistry 跨通道合并', () {
-    test('同 macSuffix 两条记录合并为一条，取较晚时间与最近信号', () {
+  group('DiscoveryRegistry cross-channel merge', () {
+    test('same MAC suffix merges records using the latest time and signal', () {
       final registry = DiscoveryRegistry();
       registry.absorb(bleCandidate('A1B2C3', signal: -55));
       registry.absorb(
@@ -51,7 +51,7 @@ void main() {
       expect(merged.candidateId, 'dev-1');
     });
 
-    test('不同 macSuffix 保持独立条目', () {
+    test('different MAC suffixes remain separate', () {
       final registry = DiscoveryRegistry();
       registry.absorb(bleCandidate('A1B2C3', candidateId: 'dev-1'));
       registry.absorb(bleCandidate('84C102', candidateId: 'dev-2'));
@@ -63,7 +63,7 @@ void main() {
       });
     });
 
-    test('macSuffix 缺失时按 candidateId 独立成条', () {
+    test('missing MAC suffix falls back to candidate ID', () {
       final registry = DiscoveryRegistry();
       registry.absorb(bleCandidate(null, candidateId: 'dev-1'));
       registry.absorb(bleCandidate(null, candidateId: 'dev-2'));
@@ -71,7 +71,7 @@ void main() {
       expect(registry.snapshot, hasLength(2));
     });
 
-    test('最近记录忙时强制不可配置（§4.2.2）', () {
+    test('latest BUSY record forces provisioning off', () {
       final registry = DiscoveryRegistry();
       registry.absorb(bleCandidate('A1B2C3', provisionable: true));
       registry.absorb(
@@ -88,7 +88,7 @@ void main() {
       expect(merged.provisionable, isFalse);
     });
 
-    test('modelHint 与 signal 取首见/最近非空值', () {
+    test('model uses first nonnull and signal uses latest nonnull value', () {
       final registry = DiscoveryRegistry();
       registry.absorb(bleCandidate('A1B2C3', modelHint: 'NE101', signal: -50));
       registry.absorb(
@@ -105,7 +105,7 @@ void main() {
       expect(merged.signal, -50);
     });
 
-    test('host 取最近非空值（DHCP 变更跟新值，缺失保留旧值）', () {
+    test('host follows DHCP changes and missing values retain the previous address', () {
       final registry = DiscoveryRegistry();
       registry.absorb(bleCandidate('A1B2C3', host: '192.168.93.72'));
       registry.absorb(
@@ -117,7 +117,7 @@ void main() {
       );
       expect(registry.snapshot.single.host, '192.168.93.99');
 
-      // 无线通道记录（host=null）并入时不得清掉已有 LAN 地址。
+      // A wireless record with host=null must not erase an existing LAN endpoint.
       registry.absorb(
         bleCandidate(
           'A1B2C3',
@@ -129,9 +129,10 @@ void main() {
       expect(registry.snapshot.single.host, '192.168.93.99');
     });
 
-    test('updates 流发出每次合并后的候选', () async {
+    test('updates emits each merged candidate', () async {
       final registry = DiscoveryRegistry();
-      // 先订阅再驱动：广播流事件异步投递，事后 listen 会漏事件。
+      // Subscribe before publishing; async broadcast events are lost to later
+      // listeners.
       final emittedFuture = registry.updates.take(2).toList();
       registry.absorb(bleCandidate('A1B2C3'));
       registry.absorb(
@@ -144,8 +145,8 @@ void main() {
     });
   });
 
-  group('DiscoveryRegistry 超时淘汰', () {
-    test('只淘汰超过 ttl 的候选并返回被移除项', () {
+  group('DiscoveryRegistry expiry', () {
+    test('removes only expired candidates and returns removed records', () {
       final registry = DiscoveryRegistry();
       registry.absorb(bleCandidate('A1B2C3', lastSeen: t0));
       registry.absorb(
@@ -162,7 +163,7 @@ void main() {
       expect(registry.snapshot.single.macSuffix, '84C102');
     });
 
-    test('重新出现的候选不被淘汰', () {
+    test('recently observed candidates do not expire', () {
       final registry = DiscoveryRegistry();
       registry.absorb(
         bleCandidate('A1B2C3', lastSeen: t0.add(const Duration(seconds: 40))),
@@ -279,7 +280,7 @@ void main() {
     });
   });
 
-  group('环境自检汇总', () {
+  group('environment readiness summary', () {
     ChannelReadiness readiness(
       DiscoveryChannel channel,
       ChannelCapability capability, {
@@ -291,7 +292,7 @@ void main() {
           reason: reason,
         );
 
-    test('至少一条通道可用即可继续（其余仅受限不阻塞）', () {
+    test('one available channel permits scanning despite other limited channels', () {
       final report = EnvironmentCheckReport(
         channels: [
           readiness(DiscoveryChannel.ble, ChannelCapability.available),
@@ -310,7 +311,7 @@ void main() {
       expect(report.canProceed, isTrue);
     });
 
-    test('全部受限或不可用时不可继续', () {
+    test('all limited or unavailable channels prevent scanning', () {
       final report = EnvironmentCheckReport(
         channels: [
           readiness(
@@ -328,7 +329,7 @@ void main() {
       expect(report.canProceed, isFalse);
     });
 
-    test('按通道取结论，未覆盖返回 null', () {
+    test('channel lookup returns null for missing readiness', () {
       final report = EnvironmentCheckReport(
         channels: [
           readiness(DiscoveryChannel.ble, ChannelCapability.available),

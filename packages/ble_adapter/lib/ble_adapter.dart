@@ -1,5 +1,5 @@
-/// CT-Prov/1 BLE 适配层：§4 发现解析与 GATT 传输。
-/// 具体蓝牙实现（universal_ble 候选）在真机 PoC 后冻结接入。
+/// CT-Prov/1 BLE discovery parsing and GATT transport. Concrete Bluetooth access is
+/// implemented by ble_universal.
 
 library;
 

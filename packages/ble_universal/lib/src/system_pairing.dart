@@ -1,10 +1,11 @@
-/// 系统配对编排（§4.4 桌面流）：在打开 GATT 通道之前建立 OS 侧 bond。
+/// Desktop system pairing establishes the OS bond before opening GATT.
 ///
-/// Windows 走宿主 runner（example / desktop_app）实现的原生配对通道
+/// Windows uses the host runner's native pairing channel (example / desktop_app)
 /// `neolinker/windows_pairing`——CustomPairAsync(ConfirmOnly, Encryption)
-/// 保留完整 DevicePairingResultStatus，并避开 universal_ble pair() 失败
-/// 掀掉插件连接注册表的路径；通道缺失时回退 UniversalBle.pair。无系统
-/// 配对 API 的平台交给设备侧 CONNECT 即发的 SMP 安全请求兜底。
+/// Preserves DevicePairingResultStatus and avoids universal_ble pair() clearing its
+/// connection registry on failure. Missing native channels fall back to
+/// UniversalBle.pair. Other platforms rely on the device's SMP security request on
+/// connection.
 library;
 
 import 'dart:async';
@@ -13,26 +14,27 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:universal_ble/universal_ble.dart';
 
-/// Windows 宿主 runner 侧的原生配对通道。
+/// Native system pairing channel supplied by the Windows host runner.
 ///
-/// C++ 侧实现两个方法：`pair`（参数为设备 ID 字符串，返回状态名）与
-/// `log`（诊断转录，写入 %TEMP% 日志文件）。
+/// C++ implements pair (device ID to status name) and log (diagnostic transcript in the
+/// temporary directory).
 const MethodChannel kWindowsPairingChannel = MethodChannel(
   'neolinker/windows_pairing',
 );
 
-/// 原生系统配对失败。
+/// Native system pairing failure.
 final class CtPairingException implements Exception {
   const CtPairingException(this.message);
 
-  /// 失败描述（含 Windows 回报的 DevicePairingResultStatus 名）。
+  /// Failure detail including the Windows DevicePairingResultStatus name.
   final String message;
 
   @override
   String toString() => 'CtPairingException: $message';
 }
 
-/// 系统配对编排器；构造钩子仅测试注入用，生产路径用默认实现。
+/// System pairing orchestrator; constructor hooks are test seams, production uses
+/// defaults.
 final class CtSystemPairing {
   CtSystemPairing({
     Future<bool?> Function(String deviceId)? isPaired,
@@ -62,11 +64,11 @@ final class CtSystemPairing {
           .timeout(timeout)
           .then((status) => status ?? 'Unknown');
 
-  /// 确保设备已建立系统 bond；已配对则直接复用。
+  /// Ensures a system bond exists, reusing an already paired device.
   ///
-  /// [onStep] 接收分步进度（真机排障用：失败前的最后一条即失败点）。
-  /// 配对失败抛 [CtPairingException]（原生路径）或底层异常（回退路径），
-  /// 由调用方决定是否继续开通道。
+  /// [onStep] reports diagnostic progress. Native failures throw [CtPairingException];
+  /// fallback failures propagate the platform exception. The caller decides whether to
+  /// continue opening GATT.
   Future<void> establish(
     String deviceId, {
     Duration timeout = const Duration(seconds: 15),
@@ -83,7 +85,7 @@ final class CtSystemPairing {
         onStep?.call('pre-open: Windows PairAsync status=$status');
         return;
       } on MissingPluginException {
-        // 宿主 runner 未实现原生通道：回退 universal_ble 自带实现。
+        // The host has no native channel; fall back to universal_ble pairing.
         onStep?.call('pre-open: native channel missing; fallback');
       } on TimeoutException {
         throw const CtPairingException(
@@ -97,8 +99,8 @@ final class CtSystemPairing {
     }
 
     if (!_hasSystemPairingApi()) {
-      // 无系统配对 API 的平台：设备侧在 CONNECT 即发 SMP 安全请求，
-      // 由链路层自行完成配对加密（固件侧为未配对客户端设计的兜底）。
+      // Without a system pairing API, firmware requests SMP security on connection and
+      // the link layer completes pairing/encryption.
       onStep?.call(
         'pre-open: no system pairing API; '
         'relying on device security request',
@@ -110,7 +112,7 @@ final class CtSystemPairing {
   }
 }
 
-/// 便捷入口：以默认钩子执行一次系统配对编排（见 [CtSystemPairing]）。
+/// Runs system pairing with default hooks; see [CtSystemPairing].
 Future<void> establishSystemBond(
   String deviceId, {
   Duration timeout = const Duration(seconds: 15),

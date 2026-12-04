@@ -1,11 +1,11 @@
-/// GATT 分片层（§5）：单方向重组器。逐帧喂入 ATT 写入/指示负载，
-/// 校验头部字段、片序与总量上限，产出完整逻辑包或拒绝理由。
-/// 协议规定每方向同时只允许一个在途组包，故每方向各持一个实例。
+/// One-direction GATT reassembler validating headers, order, and total size. Feed ATT
+/// writes/indications to obtain packets or rejection reasons. The protocol permits one
+/// pending assembly per direction, so use a separate instance for each direction.
 library;
 
 import 'dart:convert' show utf8;
 
-/// 分片头常量与上限（§5）。
+/// Fragment header constants and limits.
 const int kFragmentMagicVersion = 0xC1;
 const int kPacketKindRequest = 0x01;
 const int kPacketKindResponse = 0x02;
@@ -14,7 +14,7 @@ const int kPacketKindProtocolError = 0x7F;
 const int kFragmentHeaderSize = 5;
 const int kMaxLogicalPacketBytes = 4096;
 
-/// 逻辑包类型（对应 §5 packet_kind 字节值）。
+/// Logical packet kinds matching protocol packet_kind byte values.
 enum ProvPacketKind {
   request(kPacketKindRequest),
   response(kPacketKindResponse),
@@ -24,7 +24,7 @@ enum ProvPacketKind {
   const ProvPacketKind(this.wireByte);
   final int wireByte;
 
-  /// 按字节值反查；未知值返回 null（由重组器给出拒绝理由）。
+  /// Looks up a byte value; unknown values return null for reassembler rejection.
   static ProvPacketKind? fromWireByte(int byte) {
     for (final kind in ProvPacketKind.values) {
       if (kind.wireByte == byte) return kind;
@@ -33,7 +33,7 @@ enum ProvPacketKind {
   }
 }
 
-/// 重组完成的一个完整逻辑包。bytes 为净负载（不含分片头）。
+/// A reassembled logical packet; bytes excludes fragment headers.
 final class ProvPacket {
   const ProvPacket({
     required this.kind,
@@ -43,38 +43,39 @@ final class ProvPacket {
 
   final ProvPacketKind kind;
 
-  /// 分片层的 message_id（传输层序号，与信封层请求 id 是两个编号体系）。
+  /// Fragment message_id, distinct from the envelope request ID sequence.
   final int messageId;
   final List<int> bytes;
 
-  /// 按 UTF-8 严格解码的 JSON 文本；非法 UTF-8 会抛 FormatException，
-  /// 需要容错分类的场合请走信封层 decodeEnvelope(bytes)。
+  /// Strict UTF-8 JSON text; invalid UTF-8 throws FormatException. Use
+  /// decodeEnvelope(bytes) for classified decode failures.
   String get jsonText => utf8.decode(bytes);
 }
 
-/// 喂入一帧后的组包状态。
+/// Assembly state after feeding one frame.
 sealed class FeedResult {
   const FeedResult();
 }
 
-/// 组包进行中（已收下该片，等待后续片）。
+/// Frame accepted; waiting for further fragments.
 final class Assembling extends FeedResult {
   const Assembling();
 }
 
-/// 组包完成，产出一个完整逻辑包；组包缓冲随即复位。
+/// Complete packet produced and assembly buffer reset.
 final class Assembled extends FeedResult {
   const Assembled(this.packet);
   final ProvPacket packet;
 }
 
-/// 协议违规：丢弃当前组包缓冲。reason 为跨端稳定标识符，与黄金向量一致。
+/// Protocol violation discarding the current buffer. reason is stable across endpoints
+/// and golden vectors.
 final class FeedRejected extends FeedResult {
   const FeedRejected(this.reason);
   final String reason;
 }
 
-/// 单方向分片重组器。用法：收到一帧就喂一帧，按 [FeedResult] 分支处理。
+/// One-direction reassembler; feed each frame and branch on [FeedResult].
 final class FragmentAssembler {
   FragmentAssembler({required this.mtu})
       : payloadMax = mtu - 3 - kFragmentHeaderSize {
@@ -84,7 +85,8 @@ final class FragmentAssembler {
     }
   }
 
-  /// 约定 MTU；仅用于本端发送切片。非末片尺寸不据此校验（见 feed）。
+  /// Known MTU for local slicing only. Receive-side nonfinal sizes are not checked
+  /// against it; see feed.
   final int mtu;
   final int payloadMax;
 
@@ -94,10 +96,10 @@ final class FragmentAssembler {
   int _expectedIndex = 0;
   final List<int> _buffer = [];
 
-  /// 是否存在未完成的组包缓冲（缺片悬挂时为 true）。
+  /// Whether an incomplete assembly is buffered.
   bool get hasPartialAssembly => _kindByte != null;
 
-  /// 喂入一帧（含 5 字节分片头）。不保留调用方列表的引用。
+  /// Feeds one frame including its five-byte header; does not retain the caller's list.
   FeedResult feed(List<int> frame) {
     if (frame.length < kFragmentHeaderSize) {
       return _reject('malformed_frame');
@@ -135,9 +137,9 @@ final class FragmentAssembler {
 
     final isFinal = index == _count! - 1;
     if (!isFinal) {
-      // 非末片尺寸不做硬校验：本地认知的 MTU 可能与链路实际协商值不一致
-      // （Windows 查询偶发退守 23，而对端按 256 发送），按结构规则（片序/
-      // count/总量上限）组包即可；「非末片装满 payload_max」只约束发送端。
+      // Do not enforce nonfinal payload size against the local MTU: a failed Windows
+      // query may fall back to 23 while the peer uses 256. Validate order, count, and
+      // total size; filling payload_max is a sender constraint.
       _expectedIndex = index + 1;
       return const Assembling();
     }

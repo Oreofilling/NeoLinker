@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="NeoLinker">
-  <!-- 链·N（accent 变体）：亮面令牌，accent 只出现在中心节点。 -->
+  <!-- Chain-N light-surface accent variant; only the central node uses accent color. -->
   <g stroke="#16181D" stroke-width="9" stroke-linecap="round" fill="none">
     <path d="M24 22 V74"/>
     <path d="M72 22 V74"/>

@@ -1,4 +1,4 @@
-// 冒烟测试：界面可构建、标题可见（无射频环境不触发扫描）。
+// Smoke test: build the UI and show its title without starting a hardware scan.
 import 'package:ct_prov_poc/main.dart';
 import 'package:flutter_test/flutter_test.dart';
 

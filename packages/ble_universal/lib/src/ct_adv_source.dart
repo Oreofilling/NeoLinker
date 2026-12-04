@@ -1,13 +1,13 @@
-/// 各平台 Service Data 值 → §4.2.2 的 27 字节广播数据重建。
+/// Rebuilds protocol 27-byte advertisements from platform service-data values.
 ///
-/// Android/BlueZ 在 Service Data 值前自带 16 字节 UUID，WinRT/Apple 只给
-/// UUID 之后的数据；两种形态都归一成 6 字节协议字段，再拼上固定头部
-/// （02 01 06 | 17 21 | UUID 小端）交给 ble_adapter 的解析器。
+/// Android/BlueZ may prefix the 16-byte UUID; WinRT/Apple expose only data after it.
+/// Normalize both into six protocol bytes and prepend flags, AD type, and little-endian
+/// UUID for ble_adapter.
 library;
 
 import 'package:ble_adapter/ble_adapter.dart';
 
-/// 由 Service Data 值重建可解析的 27 字节广播数据；形态不符返回 null。
+/// Rebuilds a parseable 27-byte advertisement, or null for an invalid layout.
 List<int>? buildAdvertisingData(List<int> serviceDataValue) {
   List<int> payload;
   if (serviceDataValue.length == 6) {
@@ -19,10 +19,10 @@ List<int>? buildAdvertisingData(List<int> serviceDataValue) {
     return null;
   }
   return <int>[
-    0x02, 0x01, 0x06, // Flags AD 结构
-    0x17, 0x21, // Service Data：Length 23 + AD Type 0x21
-    ...kCtProvServiceUuidLe, // UUID 小端（16 字节）
-    ...payload, // format_version/model_code/mac_suffix/flags（6 字节）
+    0x02, 0x01, 0x06, // Flags AD structure.
+    0x17, 0x21, // Service Data:Length 23 + AD Type 0x21
+    ...kCtProvServiceUuidLe, // Little-endian UUID, 16 bytes.
+    ...payload, // Six-byte format_version/model_code/mac_suffix/flags payload.
   ];
 }
 
@@ -33,8 +33,8 @@ bool _startsWithServiceUuid(List<int> value) {
   return true;
 }
 
-/// Complete Local Name（§4.2.3 scan response）→ 0x09 AD 结构重建；
-/// 无名字或超长返回 null（名字合法性与 device_name 规则交给解析器）。
+/// Rebuilds a 0x09 Complete Local Name AD structure; missing/oversized names return
+/// null. The parser validates name syntax.
 List<int>? buildScanResponse(String? localName) {
   if (localName == null || localName.isEmpty) return null;
   final codes = localName.codeUnits;
@@ -42,20 +42,18 @@ List<int>? buildScanResponse(String? localName) {
   return <int>[codes.length + 1, 0x09, ...codes];
 }
 
-/// §4.2.1 device_name 形态：MODEL（2-10 个大写字母数字）+ '-' + 6 位大写十六进制。
+/// device_name format: MODEL with 2-10 uppercase alphanumeric characters, hyphen, and
+/// six uppercase hexadecimal digits.
 final RegExp _ctNamePattern = RegExp(r'^([A-Z0-9]{2,10})-([0-9A-F]{6})$');
 
-/// 已知型号名 → model_code 反查表（kModelCodeNames 的镜像）。
+/// Reverse model-name lookup mirroring kModelCodeNames.
 final Map<String, int> _modelNameToCode = {
   for (final entry in kModelCodeNames.entries) entry.value: entry.key,
 };
 
-/// 名称兜底解析：平台不透出 Service Data（如 Windows watcher 对 128-bit
-/// Service Data 的支持不全）时，用 Scan Response 名字推导身份。
-/// mac_suffix/model 段来自名字本身，广播负载字段（format_version/
-/// flags/busy）未知，以 payloadFieldsReliable=false 标注。名字不合规
-/// 返回 null。型号段**无需在注册表中**——modelCodeName 直接取名字里的
-/// 型号段（modelCode 仍为 null，诚实标注未注册）。
+/// Falls back to scan-response names when platforms omit Service Data. Extracts model
+/// and MAC suffix but marks payload fields unreliable. Invalid names return null.
+/// Unregistered model segments remain displayable with modelCode null.
 CtDiscoveredDevice? ctInfoFromName(String? name) {
   if (name == null) return null;
   final match = _ctNamePattern.firstMatch(name);
@@ -76,10 +74,9 @@ CtDiscoveredDevice? ctInfoFromName(String? name) {
   );
 }
 
-/// 展示补全：Service Data 已解析（负载字段可靠）但 model_code 不在
-/// 注册表（modelCodeName 为 null）时，若 §4.2.3 名字合规，则采用名字
-/// 中的型号段作为展示型号——注册表滞后不应让命名规范的设备显示
-/// "未知型号"。返回补全后的新实例；无需补全或名字不合规时原样返回。
+/// Completes the display model from a valid advertised name when reliable Service Data
+/// has an unregistered model_code. Returns a new record only when completion is
+/// possible; a lagging registry should not hide a valid model name.
 CtDiscoveredDevice fillModelFromName(CtDiscoveredDevice info, String? name) {
   if (info.modelCodeName != null) return info;
   final byName = ctInfoFromName(name);

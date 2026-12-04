@@ -1,4 +1,4 @@
-/// NL 设计系统（NeoLinker Design System）：令牌、主题与基础组件。
+/// NeoLinker Design System: tokens, themes, and base widgets.
 
 library;
 export 'src/tokens.dart';

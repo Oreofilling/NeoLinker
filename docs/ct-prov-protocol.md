@@ -4,13 +4,30 @@
 | --- | --- |
 | Document status | Draft v2.0, interaction simplified to a transaction-free config delivery model |
 | Protocol version | CT-Prov/1 |
-| Updated | 2026-10-28 |
+| Updated | 2026-12-03 (client implementation review) |
 | Applies to | CT-Prov BLE Clients and Servers |
 | Encoding | BLE GATT + binary fragmentation header + UTF-8 JSON |
 
 The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document
 are to be interpreted as absolute requirements, absolute prohibitions,
 recommended requirements, and optional capabilities respectively.
+
+## Client implementation status
+
+The current NeoLinker client implements BLE discovery/GATT provisioning for
+NE101, NE301, and EK410. The session library can also use softAP HTTP;
+the desktop hotspot flow normally joins Wi-Fi and opens the device web
+console. NE503 LAN management uses CT-Disc discovery and its web console.
+
+Runtime capabilities govern form fields. The client accepts both full
+request operation names with `.result` appended and the shortened result
+names shown in some examples. Optional `config.get` returning
+`UNSUPPORTED_OPERATION` disables prefill rather than blocking editing.
+Ethernet DHCP/static fields are capability-gated extensions documented in
+[the configuration schema](ct-config-schema.md#6-ethernet-section).
+
+The wire version remains CT-Prov/1; this documentation review does not
+introduce a new protocol version or certify untested firmware behavior.
 
 ## 1. Goals and scope
 

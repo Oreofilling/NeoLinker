@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 
-/// 下划线 tabs（非胶囊）：指示线为前景色 2px，无背景条。
+/// Underline tabs with a two-pixel foreground indicator and no background rail.
 class NLTabBar extends StatelessWidget implements PreferredSizeWidget {
   const NLTabBar({super.key, required this.tabs, this.controller});
 
