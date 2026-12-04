@@ -42,50 +42,30 @@
 
 ## 从自检到回执
 
-下面六张图按真实界面渲染，文案来自应用自己的语言包。设备名、序列号和地址是示例数据。
-
-蓝牙会话固定五步：**连接 → 读能力 → 配置 → 下发 → 回执**。断链后已填内容还在，重新连接再下发一次即可。
+真实界面，设备数据是示例。蓝牙走五步：连接、读能力、配置、下发、回执。热点设备和 NE503 不进会话，直接在应用内打开设备网页。
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/discover-selfcheck-zh.webp" alt="环境自检：蓝牙可用，无线网卡提示去系统定位服务授权，随后自动进入扫描">
-<br><strong>先自检，再扫描</strong><br>
-启动时逐路检查蓝牙适配器、无线网卡和局域网。哪一路受限、去哪里处理，直接写在这一页上，不会悄悄消失。
+<img src="docs/readme/discover-selfcheck-zh.webp" alt="环境自检：蓝牙可用，无线网卡提示去系统定位服务授权">
+<br><strong>自检。</strong> 哪一路受限，写明去哪里处理。
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/discover-scan-zh.webp" alt="设备扫描：NE101、NE301、NE503、EK410 出现在同一张列表，带通道、信号和状态">
-<br><strong>三路同扫，应答即入列</strong><br>
-蓝牙广播、热点 SSID 和局域网通告进同一张表：通道、信号、空闲或信号消失、最后出现。没扫到的那一台，可以扫机身二维码定位。
+<img src="docs/readme/discover-scan-zh.webp" alt="浅色设备扫描列表：NE101、NE301、NE503、EK410">
+<br><strong>同一张表。</strong> 蓝牙、热点、局域网，带信号和状态。
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/configure-sections-zh.webp" alt="配置内容：设备声明的 MQTT、Webhook、Wi-Fi 和蜂窝模块，旁边是即将下发的请求">
-<br><strong>设备说支持什么，表单就只问什么</strong><br>
-先读能力，再出现字段。没声明的不显示、也不提交。旁边是即将发出的那一次请求，密钥保持掩码。
+<img src="docs/readme/configure-sections-zh.webp" alt="只列出设备声明的模块，旁边是即将下发的请求">
+<br><strong>只问设备声明的模块。</strong> 一次请求，密钥保持掩码。
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/configure-wifi-zh.webp" alt="Wi-Fi 表单：预填当前网络，并列出设备自己扫到的网络和信号">
-<br><strong>网络在设备一侧扫描</strong><br>
-打开模块就能看到当前值。支持扫描的模块由设备自己列出网络、信号和信道；隐藏网络直接输入名称。没打开的模块保持原样。
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/readme/receipts-result-zh.webp" alt="下发结果：设备已保存 Wi-Fi、蜂窝和 MQTT，可复制或导出回执">
-<br><strong>一张纯文本回执</strong><br>
-设备确认已经保存。回执里是名称、序列号、型号、写入的模块和完成时间，复制到工单里也不会走样。生效与否以设备提示为准。
-</td>
-<td width="50%" valign="top">
-<img src="docs/readme/receipts-history-zh.webp" alt="历史会话：本次运行内完成的配置，可整表导出">
-<br><strong>历史只留这一次运行</strong><br>
-完成的会话按时间列出，可整表导出。关闭应用即清空，不在本机之外留一份配置档案。
+<img src="docs/readme/receipts-result-zh.webp" alt="下发结果：设备已保存，可复制或导出纯文本回执">
+<br><strong>一张纯文本回执</strong>，设备确认保存后即可复制或导出。
 </td>
 </tr>
 </table>
-
-热点设备和 NE503 不进这五步：NeoLinker 连上热点或在局域网里找到它之后，在应用内打开设备自己的网页。
 
 ## 功能
 

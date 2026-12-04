@@ -42,50 +42,30 @@ The UI is bilingual (English / 中文) with light and dark themes. NeoLinker is 
 
 ## From self-check to receipt
 
-The six pictures are renders of the real controls. Copy comes from the app's own strings. Device names, serials and addresses are sample data.
-
-A Bluetooth session always takes the same five steps: **connect → read capabilities → configure → deliver → receipt**. A dropped link keeps what you typed; reconnect and deliver again.
+Real UI, sample device data. Over Bluetooth: connect, read capabilities, configure, deliver, receipt. A hotspot device or the NE503 opens its own page inside the app instead.
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/discover-selfcheck-en.webp" alt="Self-check: Bluetooth ready, Wi-Fi limited until Location Services is granted, then the scan starts">
-<br><strong>Self-check before the first scan</strong><br>
-On launch the app checks the Bluetooth adapter, the Wi-Fi adapter and the LAN. A limited channel says where to fix it. It is not quietly dropped.
+<img src="docs/readme/discover-selfcheck-en.webp" alt="Self-check: Bluetooth ready, Wi-Fi limited until Location Services is granted">
+<br><strong>Self-check.</strong> A limited channel says where to fix it.
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/discover-scan-en.webp" alt="Scan list: NE101, NE301, NE503 and EK410 in one table with channel, signal and status">
-<br><strong>Three channels, one list</strong><br>
-Bluetooth advertisements, hotspot SSIDs and LAN announcements share the columns: channel, signal, idle or lost, last seen. Scan the code on the device to highlight the one you want.
+<img src="docs/readme/discover-scan-en.webp" alt="Light scan list with NE101, NE301, NE503 and EK410">
+<br><strong>One list.</strong> Bluetooth, hotspot and LAN, with signal and status.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/configure-sections-en.webp" alt="Configuration modules the device declared, with the request about to be sent">
-<br><strong>The form asks only what the device declared</strong><br>
-Capabilities are read before any field appears. Undeclared fields are never shown and never sent. The panel beside the form is the single request, with secrets masked.
+<img src="docs/readme/configure-sections-en.webp" alt="Only the modules the device declared, beside the request to send">
+<br><strong>Declared modules only.</strong> One request, secrets masked.
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/configure-wifi-en.webp" alt="Wi-Fi form prefilled with the current network and a scan taken on the device">
-<br><strong>Networks are scanned on the device</strong><br>
-Open a module and the current values are already there. When the module supports it, the device lists networks with signal and channel. Type a hidden name directly. Modules you never open stay as they are.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/readme/receipts-result-en.webp" alt="Delivery result: the device saved Wi-Fi, cellular and MQTT, with copy and export">
-<br><strong>A plain-text receipt</strong><br>
-The device confirms it saved the configuration. The receipt is a name, serial, model, the modules written and a timestamp — paste it into a ticket as-is. What happens next is up to the device, and the page says so.
-</td>
-<td width="50%" valign="top">
-<img src="docs/readme/receipts-history-en.webp" alt="Session history for this run, ready to export">
-<br><strong>History lasts for this run</strong><br>
-Finished sessions are listed in order and can be exported as a table. Quit the app and the list is gone. Nothing is filed off this machine.
+<img src="docs/readme/receipts-result-en.webp" alt="Delivery result with a plain-text receipt to copy or export">
+<br><strong>A plain-text receipt</strong> once the device confirms it saved.
 </td>
 </tr>
 </table>
-
-A hotspot device and the NE503 do not enter those five steps. NeoLinker joins the hotspot, or finds the device on the LAN, then opens the device's own page inside the app.
 
 ## Features
 
