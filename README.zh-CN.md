@@ -146,10 +146,10 @@ flutter test
 flutter run -d windows    # Or: flutter build windows --release
 ```
 
-CI 在每次 push 对所有包跑 analyze + test（Windows、macOS 两个 runner 各一遍）；
-Windows release 构建仅在 `v*` 标签与手动触发时执行，构建产物
-（`neolinker-windows-x64`、`neolinker-macos-arm64`）也只在这时上传。macOS 每次运行
-都会执行 release 构建。入口
+CI 在每次 push，以及来自 fork 的 pull request 上，用 Linux 对所有包跑
+analyze + test。Windows 与 macOS 的 release 构建仅在 `v*` 标签和手动触发时
+执行，构建产物（`neolinker-windows-x64`、`neolinker-macos-arm64`）也只在这时
+上传。同一分支上更新的 push 会取消仍在进行的运行。入口
 [tool/ci.sh](tool/ci.sh)。
 
 ## 验证与清理

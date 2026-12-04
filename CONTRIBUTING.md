@@ -58,8 +58,8 @@ live under `packages/`. Prefer fixing the smallest responsible package.
 Use Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`,
 `refactor:`, `perf:`, `ci:`), an imperative subject under 50 characters,
 and no trailing period. Keep PRs focused, describe the final behavior and
-validation, and link related issues. The Windows and macOS CI jobs must
-pass. Native build coverage follows the workflow conditions described in
+validation, and link related issues. The Linux CI check must pass.
+Windows and macOS release builds follow the conditions in
 [README](README.md#verification-and-cleanup).
 
 Contributions are licensed under this repository's [Apache-2.0](LICENSE).
