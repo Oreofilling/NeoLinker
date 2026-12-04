@@ -166,10 +166,11 @@ flutter test
 flutter run -d windows    # or: flutter build windows --release
 ```
 
-CI runs analyze + test for every package on every push, on a Windows and a
-macOS runner. The Windows release build runs only on `v*` tags and manual
-dispatch, which is also when the build artifacts (`neolinker-windows-x64`,
-`neolinker-macos-arm64`) are uploaded. Entry point:
+CI runs analyze + test for every package on Linux, on each push and on
+pull requests from forks. Windows and macOS release builds run only on
+`v*` tags and manual dispatch, which is also when the artifacts
+(`neolinker-windows-x64`, `neolinker-macos-arm64`) are uploaded. A newer
+push to the same branch cancels the run still in progress. Entry point:
 [tool/ci.sh](tool/ci.sh).
 
 ## Verification and cleanup
@@ -187,9 +188,9 @@ The check resolves dependencies, generates app localizations, analyzes, and
 runs tests for all packages, the BLE hardware diagnostic example, and the
 desktop app. `build` adds the Windows release build; `build-macos` adds the
 macOS release build. Native builds require their corresponding host.
-Windows CI builds on version tags or manual build requests; macOS CI
-checks and builds on every run. Build artifacts are uploaded only for
-version tags or manual build requests.
+Linux CI runs that check on every push and on pull requests from forks.
+Windows and macOS release builds run on version tags or manual build
+requests, and those are the only runs that upload artifacts.
 
 On Windows, `tool/verify.ps1` also runs app integration tests and optionally
 probes a physical CT-Prov device. Reports and transcripts are stored under

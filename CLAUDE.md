@@ -20,9 +20,10 @@ python3 tool/repository.py clean
 For a single package, run `flutter pub get`, `flutter analyze`, and
 `flutter test` inside it. In `apps/desktop_app`, run `flutter gen-l10n`
 after dependency resolution and after any ARB edit, before analysis.
-Windows CI checks every push/PR and builds releases on version tags or a
-manual build request. macOS CI checks and builds on every run; artifacts
-are uploaded only for version tags or manual build requests.
+Linux CI runs analyze and test on every push and on pull requests from
+forks. Windows and macOS release builds run on version tags or a manual
+build request, which is also when artifacts are uploaded. A newer push
+to the same branch cancels the run still in progress.
 
 ## Conventions
 
