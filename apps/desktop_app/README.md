@@ -3,7 +3,7 @@
 Flutter application for Windows x64 and macOS Apple Silicon. It combines
 BLE provisioning, device-hotspot discovery and web configuration, CT-Disc
 LAN discovery, QR entry, environment checks, and receipt/history export.
-The current source version is `0.3.0`, defined in [pubspec.yaml](pubspec.yaml).
+The current source version is `0.4.0`, defined in [pubspec.yaml](pubspec.yaml).
 
 ## Run and verify
 
