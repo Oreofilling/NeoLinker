@@ -5,7 +5,7 @@
 /// bundle (FLUTTER_BUILD_NAME in macos/Runner/Info.plist) follow it, while
 /// [appVersion] and `msix_version` are hand-kept copies —
 /// test/app_metadata_test.dart pins both to it.
-const String appVersion = '0.3.0';
+const String appVersion = '0.4.0';
 
 /// Mirrors the `ProductName` / `FileDescription` literal in Runner.rc;
 /// the resource reads its own string, so change both together.

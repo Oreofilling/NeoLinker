@@ -111,7 +111,7 @@ Requirements: Windows 10/11 x64, the WebView2 Evergreen runtime (preinstalled
 on Windows 11 and most updated Windows 10), and a Bluetooth adapter for the
 BLE channel.
 
-The source version is `0.3.0`. Features described here reflect the current
+The source version is `0.4.0`. Features described here reflect the current
 checkout; tagged downloads may contain an earlier feature set. Consult
 the notes attached to the release you download.
 
