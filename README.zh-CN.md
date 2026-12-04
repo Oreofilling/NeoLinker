@@ -37,21 +37,21 @@
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/discover-selfcheck-zh.webp" alt="环境自检：蓝牙可用，无线网卡提示去系统定位服务授权">
+<img width="100%" src="docs/readme/discover-selfcheck-zh.webp" alt="环境自检：蓝牙可用，无线网卡提示去系统定位服务授权">
 <br><strong>1 · 自检。</strong> 哪一路受限，写明去哪里处理。
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/discover-scan-zh.webp" alt="设备扫描列表：NE101、NE301、NE503、EK410">
+<img width="100%" src="docs/readme/discover-scan-zh.webp" alt="设备扫描列表：NE101、NE301、NE503、EK410">
 <br><strong>2 · 同一张表。</strong> 蓝牙、热点、局域网，带信号和状态。
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/configure-sections-zh.webp" alt="只列出设备声明的模块，旁边是即将下发的请求">
+<img width="100%" src="docs/readme/configure-sections-zh.webp" alt="只列出设备声明的模块，旁边是即将下发的请求">
 <br><strong>3 · 只问声明过的模块。</strong> 一次请求，密钥保持掩码。
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/receipts-result-zh.webp" alt="下发结果和纯文本回执">
+<img width="100%" src="docs/readme/receipts-result-zh.webp" alt="下发结果和纯文本回执">
 <br><strong>4 · 回执。</strong> 设备确认保存后，得到一段纯文本。
 </td>
 </tr>

@@ -37,21 +37,21 @@ Real screens. Device names and addresses are samples.
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/discover-selfcheck-en.webp" alt="Self-check: Bluetooth ready, Wi-Fi limited until Location Services is granted">
+<img width="100%" src="docs/readme/discover-selfcheck-en.webp" alt="Self-check: Bluetooth ready, Wi-Fi limited until Location Services is granted">
 <br><strong>1 · Self-check.</strong> A limited channel says where to fix it.
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/discover-scan-en.webp" alt="Scan list with NE101, NE301, NE503 and EK410">
+<img width="100%" src="docs/readme/discover-scan-en.webp" alt="Scan list with NE101, NE301, NE503 and EK410">
 <br><strong>2 · One list.</strong> Bluetooth, hotspot and LAN, with signal and status.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/readme/configure-sections-en.webp" alt="Only the modules the device declared, beside the request to send">
+<img width="100%" src="docs/readme/configure-sections-en.webp" alt="Only the modules the device declared, beside the request to send">
 <br><strong>3 · Declared modules only.</strong> One request, secrets masked.
 </td>
 <td width="50%" valign="top">
-<img src="docs/readme/receipts-result-en.webp" alt="Delivery result with a plain-text receipt">
+<img width="100%" src="docs/readme/receipts-result-en.webp" alt="Delivery result with a plain-text receipt">
 <br><strong>4 · Receipt.</strong> Plain text, once the device confirms the save.
 </td>
 </tr>
