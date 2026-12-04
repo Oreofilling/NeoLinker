@@ -350,27 +350,36 @@ void main() {
   );
 
   // Continuous discovery reopens scanning when candidate expiry empties results.
+  // resultsAvailable lasts only until the next sweep, which can be shorter
+  // than a Windows CI timer slice, so the listener records it. A 100 ms
+  // sweep still completes inside until's 2 s budget.
   test('swept-empty results auto-restart the scan window (v6)', () async {
     final source = FakeSource();
     final controller = makeController(
       source,
-      sweepInterval: const Duration(milliseconds: 20),
+      sweepInterval: const Duration(milliseconds: 100),
     );
     addTearDown(controller.dispose);
     addTearDown(source.close);
 
     await controller.runSelfCheck();
     await until(() => source.startCount == 1, 'selfcheck did not start scan');
+    var sawResults = false;
+    void watch() {
+      if (controller.phase == SessionPhase.resultsAvailable) {
+        sawResults = true;
+      }
+    }
+
+    controller.addListener(watch);
+    addTearDown(() => controller.removeListener(watch));
     // The candidate is already older than TTL and expires on the first sweep tick.
     source.emit(
       sampleCandidate(
         seen: DateTime.now().subtract(const Duration(seconds: 30)),
       ),
     );
-    await until(
-      () => controller.phase == SessionPhase.resultsAvailable,
-      'candidate did not move phase',
-    );
+    await until(() => sawResults, 'candidate did not move phase');
     expect(source.stopCount, 0); // Continuous discovery stays active while candidates are visible.
 
     await until(
