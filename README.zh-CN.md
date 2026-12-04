@@ -96,7 +96,9 @@ NeoLinker 连上热点后在应用内打开这个网页；NE503 经局域网发�
 ## 下载
 
 从 [Releases](https://github.com/camthink-ai/NeoLinker/releases) 下载最新的
-`NeoLinker_v*_windows_x64.zip`，解压后直接运行 `NeoLinker.exe`，无需安装。
+`NeoLinker_v*_windows_x64.zip` 和 `NeoLinker_v*_macos_arm64.zip`。
+
+Windows 版解压 `NeoLinker_v*_windows_x64.zip` 后直接运行 `NeoLinker.exe`，无需安装。
 
 运行要求：Windows 10/11 x64、WebView2 Evergreen 运行时（Win11 及多数已更新
 的 Win10 自带）、BLE 通道需要蓝牙适配器。
@@ -114,8 +116,9 @@ macOS 版支持 Apple 芯片，功能与 Windows 一致：BLE / 设备热点 / �
 应用，NeoLinker 不会读取你的位置。首次扫描时系统会询问；未授权时 AP 通道
 显示为受限，AP 详情卡提供跳转到该设置的入口。
 
-获取构建：手动触发 CI 并启用构建选项，下载 `neolinker-macos-arm64` 产物。
-产物未签名，需要在应用上右键选择"打开"。
+从 [Releases](https://github.com/camthink-ai/NeoLinker/releases) 下载
+`NeoLinker_v*_macos_arm64.zip` 并解压。应用未签名，需要在 `NeoLinker.app`
+上右键选择"打开"。
 
 内嵌管理页加载失败时，失败面板可以转用系统浏览器打开；摄像头打不开时，
 上传图片识别仍然可用。
