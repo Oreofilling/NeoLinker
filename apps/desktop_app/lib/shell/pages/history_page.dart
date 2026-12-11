@@ -1,13 +1,11 @@
-// History page (v7d): receipts of delivered sessions THIS LAUNCH — the
-// scope is stated up front (in-memory only, cleared when the app closes)
-// and the whole list exports as one text file. Rows render as a plain
-// divider list, not a stack of cards: nothing here is clickable, so the
-// frame budget stays with things that act.
+// In-memory receipts for this launch, with device lookup, individual
+// receipt details, and single-receipt or whole-run exports.
 library;
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:neolinker_ui/neolinker_ui.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -16,9 +14,14 @@ import '../../provisioning/provisioning_controller.dart';
 import '../../services/receipt_export.dart';
 
 class HistoryPage extends StatefulWidget {
-  const HistoryPage({super.key, required this.controller});
+  const HistoryPage({
+    super.key,
+    required this.controller,
+    this.exportText = exportTextFile,
+  });
 
   final ProvisioningController controller;
+  final Future<bool> Function(String defaultName, String text) exportText;
 
   @override
   State<HistoryPage> createState() => _HistoryPageState();
@@ -27,17 +30,19 @@ class HistoryPage extends StatefulWidget {
 class _HistoryPageState extends State<HistoryPage> {
   bool _exported = false;
   Timer? _exportedTimer;
+  final _search = TextEditingController();
 
   @override
   void dispose() {
     _exportedTimer?.cancel();
+    _search.dispose();
     super.dispose();
   }
 
   ProvisioningController get controller => widget.controller;
 
   Future<void> _export(AppLocalizations l) async {
-    final saved = await exportTextFile(
+    final saved = await widget.exportText(
       'neolinker-history.txt',
       formatHistoryText(controller.sessionHistory, l),
     );
@@ -56,7 +61,14 @@ class _HistoryPageState extends State<HistoryPage> {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final receipts = controller.sessionHistory.reversed.toList();
+        final query = _search.text.trim().toLowerCase();
+        final receipts = controller.sessionHistory.reversed.where((receipt) {
+          return [
+            receipt.serialNumber,
+            receipt.deviceName,
+            receipt.model,
+          ].any((value) => value.toLowerCase().contains(query));
+        }).toList();
         return SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: ConstrainedBox(
@@ -102,13 +114,32 @@ class _HistoryPageState extends State<HistoryPage> {
                           ? NLButtonVariant.secondary
                           : NLButtonVariant.ghost,
                       size: NLButtonSize.sm,
-                      onPressed: receipts.isEmpty ? null : () => _export(l),
+                      onPressed: controller.sessionHistory.isEmpty
+                          ? null
+                          : () => _export(l),
                     ),
                   ],
                 ),
                 const SizedBox(height: 16),
+                TextField(
+                  controller: _search,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: l.histSearchHint,
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _search.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: MaterialLocalizations.of(context)
+                                .deleteButtonTooltip,
+                            icon: const Icon(Icons.clear),
+                            onPressed: () => setState(_search.clear),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 16),
                 if (receipts.isEmpty)
-                  _empty(c, l)
+                  _empty(c, l, noMatches: controller.sessionHistory.isNotEmpty)
                 else
                   for (var i = 0; i < receipts.length; i++)
                     _receiptRow(
@@ -126,7 +157,7 @@ class _HistoryPageState extends State<HistoryPage> {
     );
   }
 
-  Widget _empty(NLColors c, AppLocalizations l) {
+  Widget _empty(NLColors c, AppLocalizations l, {required bool noMatches}) {
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: c.border),
@@ -135,7 +166,7 @@ class _HistoryPageState extends State<HistoryPage> {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 28),
       child: Center(
         child: Text(
-          l.histEmpty,
+          noMatches ? l.histNoMatches : l.histEmpty,
           style: NLType.aux.copyWith(color: c.mutedForeground),
         ),
       ),
@@ -189,6 +220,8 @@ class _HistoryPageState extends State<HistoryPage> {
                       ],
                     ),
                     const SizedBox(height: 4),
+                    if (receipt.serialNumber.isNotEmpty)
+                      Text(receipt.serialNumber, style: NLType.mono),
                     Text(
                       receipt.sections.isEmpty
                           ? '—'
@@ -208,6 +241,20 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
               const SizedBox(width: 10),
               NLBadge(label: l.histSuccess, variant: NLBadgeVariant.success),
+              const SizedBox(width: 10),
+              NLButton(
+                label: l.histViewReceipt,
+                icon: Icons.chevron_right,
+                variant: NLButtonVariant.ghost,
+                size: NLButtonSize.xs,
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => _ReceiptDialog(
+                    receipt: receipt,
+                    exportText: widget.exportText,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -219,5 +266,77 @@ class _HistoryPageState extends State<HistoryPage> {
   static String _stamp(DateTime at) {
     String two(int value) => value.toString().padLeft(2, '0');
     return '${two(at.month)}-${two(at.day)} ${two(at.hour)}:${two(at.minute)}';
+  }
+}
+
+class _ReceiptDialog extends StatefulWidget {
+  const _ReceiptDialog({required this.receipt, required this.exportText});
+
+  final SessionReceipt receipt;
+  final Future<bool> Function(String defaultName, String text) exportText;
+
+  @override
+  State<_ReceiptDialog> createState() => _ReceiptDialogState();
+}
+
+class _ReceiptDialogState extends State<_ReceiptDialog> {
+  String? _feedback;
+  Timer? _feedbackTimer;
+
+  @override
+  void dispose() {
+    _feedbackTimer?.cancel();
+    super.dispose();
+  }
+
+  void _flash(String feedback) {
+    if (!mounted) return;
+    _feedbackTimer?.cancel();
+    setState(() => _feedback = feedback);
+    _feedbackTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _feedback = null);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
+    final text = formatReceiptText(widget.receipt, l);
+    return AlertDialog(
+      title: Text(l.exportReceiptTitle),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: SelectableText(text, style: NLType.mono),
+        ),
+      ),
+      actions: [
+        NLButton(
+          label: _feedback == 'copied' ? l.btnCopied : l.btnCopyResult,
+          icon: Icons.content_copy,
+          variant: NLButtonVariant.secondary,
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: text));
+            _flash('copied');
+          },
+        ),
+        NLButton(
+          label: _feedback == 'exported' ? l.btnExported : l.btnExportReceipt,
+          icon: Icons.save_outlined,
+          variant: NLButtonVariant.secondary,
+          onPressed: () async {
+            final saved = await widget.exportText(
+              'neolinker-receipt-${widget.receipt.serialNumber}.txt',
+              text,
+            );
+            if (saved) _flash('exported');
+          },
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+        ),
+      ],
+    );
   }
 }

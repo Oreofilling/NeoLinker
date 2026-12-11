@@ -12,24 +12,41 @@ final class AppSettings {
   final Locale? locale;
 
   Map<String, Object?> toJson() => {
-    if (theme != null) 'theme': theme!.name,
-    if (locale != null) 'locale': locale!.languageCode,
-  };
+        if (theme != null) 'theme': theme!.name,
+        if (locale != null) 'locale': locale!.languageCode,
+      };
 }
 
-/// Tiny JSON settings file under %APPDATA%/NeoLinker. Deliberately dependency
-/// free: desktop-only, one small file, every failure degrades to "no stored
-/// settings" instead of blocking startup.
+/// Tiny JSON settings file in the user's application-data directory.
+/// Windows uses %APPDATA%/NeoLinker; macOS uses
+/// ~/Library/Application Support/NeoLinker. Storage failures fall back to
+/// defaults instead of blocking startup.
 final class SettingsStore {
-  SettingsStore({String? directory})
-    : _directory = directory ?? _defaultDirectory();
+  /// Platform inputs can be overridden to test default paths on any host.
+  SettingsStore({
+    String? directory,
+    String? operatingSystem,
+    Map<String, String>? environment,
+  }) : _directory = directory ??
+            _defaultDirectory(
+              operatingSystem ?? Platform.operatingSystem,
+              environment ?? Platform.environment,
+            );
 
   /// Disabled store for tests: load returns null and save is a no-op.
   SettingsStore.none() : _directory = null;
 
-  static String? _defaultDirectory() {
-    final appData = Platform.environment['APPDATA'];
-    return appData == null ? null : '$appData\\NeoLinker';
+  static String? _defaultDirectory(
+    String operatingSystem,
+    Map<String, String> environment,
+  ) {
+    final base = environment[operatingSystem == 'macos' ? 'HOME' : 'APPDATA'];
+    if (base == null || base.isEmpty) return null;
+    return switch (operatingSystem) {
+      'macos' => '$base/Library/Application Support/NeoLinker',
+      'windows' => '$base\\NeoLinker',
+      _ => null,
+    };
   }
 
   final String? _directory;
@@ -42,7 +59,7 @@ final class SettingsStore {
     final dir = _directory;
     if (dir == null) return null;
     try {
-      final file = File('$dir\\settings.json');
+      final file = File.fromUri(Directory(dir).uri.resolve('settings.json'));
       if (!file.existsSync()) return null;
       final data = jsonDecode(file.readAsStringSync());
       if (data is! Map<String, Object?>) return null;
@@ -72,8 +89,8 @@ final class SettingsStore {
     if (dir == null) return;
     try {
       await Directory(dir).create(recursive: true);
-      await File(
-        '$dir\\settings.json',
+      await File.fromUri(
+        Directory(dir).uri.resolve('settings.json'),
       ).writeAsString('${jsonEncode(settings.toJson())}\n');
     } catch (_) {
       // Read-only profile or locked file: settings just don't persist.
