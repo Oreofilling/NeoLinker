@@ -33,17 +33,32 @@ class _ConnectPageState extends State<ConnectPage> {
   bool _consoleAutoShown = false;
 
   @override
+  void initState() {
+    super.initState();
+    controller.addListener(_syncSideEffects);
+    _syncSideEffects();
+  }
+
+  @override
+  void didUpdateWidget(covariant ConnectPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_syncSideEffects);
+      widget.controller.addListener(_syncSideEffects);
+      _syncSideEffects();
+    }
+  }
+
+  @override
   void dispose() {
+    controller.removeListener(_syncSideEffects);
     _ticker?.cancel();
     super.dispose();
   }
 
   ProvisioningController get controller => widget.controller;
 
-  @override
-  Widget build(BuildContext context) {
-    final c = context.nl;
-    final l = AppLocalizations.of(context)!;
+  void _syncSideEffects() {
     // The ticker only runs while the chain is advancing — it stops on the
     // error pages so the failure state stays static.
     final advancing =
@@ -75,7 +90,12 @@ class _ConnectPageState extends State<ConnectPage> {
     } else if (!webHold) {
       _consoleAutoShown = false;
     }
+  }
 
+  @override
+  Widget build(BuildContext context) {
+    final c = context.nl;
+    final l = AppLocalizations.of(context)!;
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {

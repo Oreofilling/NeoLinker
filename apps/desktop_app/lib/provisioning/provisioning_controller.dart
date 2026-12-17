@@ -502,6 +502,12 @@ class ProvisioningController extends ChangeNotifier {
       if (_machine.phase != SessionPhase.connecting) return;
       onStep('opening gatt');
       channel = await _connect(deviceId, onStep);
+      if (_machine.phase != SessionPhase.connecting) {
+        if (channel is UniversalCtGattChannel) {
+          await channel.close();
+        }
+        return;
+      }
       _channel = channel;
     } catch (error) {
       if (_machine.phase == SessionPhase.connecting) {
@@ -509,7 +515,6 @@ class ProvisioningController extends ChangeNotifier {
       }
       return;
     }
-    if (_machine.phase != SessionPhase.connecting) return;
     _machine.transportReady();
 
     // Stage two: session, device.info, capabilities; failures are capability errors.
@@ -775,13 +780,24 @@ class ProvisioningController extends ChangeNotifier {
         final deviceId =
             _bleDeviceIds[_mergeKeyOf(candidate)] ?? candidate.candidateId;
         await _pair(deviceId);
+        if (_machine.phase != SessionPhase.linkLost) return;
         final channel = await _connect(deviceId, (_) {});
+        if (_machine.phase != SessionPhase.linkLost) {
+          if (channel is UniversalCtGattChannel) {
+            await channel.close();
+          }
+          return;
+        }
         _channel = channel;
         final session = CtSessionClient(channel);
         _session = session;
         await session.open();
         deviceInfo = await session.fetchDeviceInfo();
         capabilities = await session.fetchCapabilities();
+        if (_machine.phase != SessionPhase.linkLost) {
+          await _releaseLink();
+          return;
+        }
         _subscribeLink(deviceId);
       } else {
         final ssid = apSsidFromCandidateId(candidate.candidateId);
@@ -812,6 +828,10 @@ class ProvisioningController extends ChangeNotifier {
         await session.open();
         deviceInfo = await session.fetchDeviceInfo();
         capabilities = await session.fetchCapabilities();
+        if (_machine.phase != SessionPhase.linkLost) {
+          await _releaseLink();
+          return;
+        }
       }
       _machine.linkRestored(editing: editingSections.isNotEmpty);
     } catch (error) {
@@ -1048,9 +1068,11 @@ class ProvisioningController extends ChangeNotifier {
     }
     final payload = assembleDraftPayload();
     if (payload.problems.isNotEmpty) {
-      sectionProblems = {
-        for (final problem in payload.problems) problem.field: [problem],
-      };
+      final grouped = <String, List<FieldProblem>>{};
+      for (final problem in payload.problems) {
+        (grouped[problem.field] ??= []).add(problem);
+      }
+      sectionProblems = grouped;
       notifyListeners();
       return;
     }
@@ -1151,6 +1173,7 @@ class ProvisioningController extends ChangeNotifier {
     notifyListeners();
     try {
       final result = await session.scanNetworks(section: section);
+      if (_machine.phase != SessionPhase.editingConfig) return;
       scanItems = result.items;
       scanMore = result.more;
       _scanCursor = result.cursor;
@@ -1189,6 +1212,7 @@ class ProvisioningController extends ChangeNotifier {
         section: scanSection!,
         cursor: _scanCursor,
       );
+      if (_machine.phase != SessionPhase.editingConfig) return;
       scanItems = [...scanItems, ...result.items];
       scanMore = result.more;
       _scanCursor = result.cursor;
@@ -1196,6 +1220,10 @@ class ProvisioningController extends ChangeNotifier {
       _machine.reportProblem(error.reason, error.message);
       scanMore = false;
     } catch (error) {
+      if (_isApLinkDrop(error)) {
+        _onLinkDropped();
+        return;
+      }
       _machine.reportProblem('scan_failed', '$error');
       scanMore = false;
     } finally {

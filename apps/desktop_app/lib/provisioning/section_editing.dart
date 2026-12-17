@@ -11,7 +11,9 @@ import 'package:communication_domain/communication_domain.dart';
 const _secretFields = {'password', 'secret', 'pin'};
 
 bool _isMasked(Object? value) =>
-    value is String && value.isNotEmpty && value.contains('*');
+    value is String &&
+    value.isNotEmpty &&
+    value.codeUnits.every((unit) => unit == 0x2A);
 
 /// Current value of a draft field (form initial value / payload preview).
 Object? fieldValue(ConfigSection section, String field) {

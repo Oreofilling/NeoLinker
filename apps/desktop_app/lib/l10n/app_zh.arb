@@ -223,6 +223,7 @@
   "tbStateConfig": "配置会话中",
   "tbStateDelivering": "下发配置中…",
   "tbStateDeliverFailed": "下发失败",
+  "tbStateLinkLost": "连接断开",
   "tbStateDone": "配置完成",
   "scanTitle": "设备扫描",
   "scanSub": "三通道持续扫描 · 设备出现即入列表",
