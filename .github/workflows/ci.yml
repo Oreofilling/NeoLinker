@@ -96,11 +96,30 @@ jobs:
       - name: build macos (release)
         shell: bash
         run: bash tool/ci.sh build-macos
+      - name: package macos app
+        # Zip on macOS before upload-artifact: upload-artifact@v4 strips
+        # POSIX executable bits and breaks .framework symlinks if given a
+        # raw .app directory.
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_dir="apps/desktop_app/build/macos/Build/Products/Release"
+          app_path="$(find "${release_dir}" -mindepth 1 -maxdepth 1 -type d -name '*.app' | head -n 1)"
+          test -n "${app_path}"
+          app="$(basename "${app_path}")"
+          mkdir -p dist
+          mac_zip="${PWD}/dist/NeoLinker_macos_arm64.zip"
+          (
+            cd "${release_dir}"
+            zip -r -y "${mac_zip}" "${app}"
+          )
+          zipinfo -1 "${mac_zip}" | grep -qx "${app}/"
+          zipinfo -1 "${mac_zip}" | grep -qx "${app}/Contents/MacOS/NeoLinker"
       - name: upload macos build
         uses: actions/upload-artifact@v4
         with:
           name: neolinker-macos-arm64
-          path: apps/desktop_app/build/macos/Build/Products/Release/*.app
+          path: dist/NeoLinker_macos_arm64.zip
           if-no-files-found: warn
 
   # A v* tag push publishes both zips on that GitHub Release. A manual
@@ -143,9 +162,7 @@ jobs:
           win_dir="artifacts/neolinker-windows-x64"
           mac_dir="artifacts/neolinker-macos-arm64"
           test -f "${win_dir}/NeoLinker.exe"
-          mapfile -t apps < <(find "${mac_dir}" -mindepth 1 -maxdepth 1 -type d -name '*.app' -printf '%f\n')
-          test "${#apps[@]}" -eq 1
-          app="${apps[0]}"
+          test -f "${mac_dir}/NeoLinker_macos_arm64.zip"
           mkdir -p release
           win_zip="${PWD}/release/NeoLinker_${tag}_windows_x64.zip"
           mac_zip="${PWD}/release/NeoLinker_${tag}_macos_arm64.zip"
@@ -153,13 +170,10 @@ jobs:
             cd "${win_dir}"
             zip -r -y "${win_zip}" .
           )
-          (
-            cd "${mac_dir}"
-            zip -r -y "${mac_zip}" "${app}"
-          )
+          cp "${mac_dir}/NeoLinker_macos_arm64.zip" "${mac_zip}"
           zipinfo -1 "${win_zip}" | grep -qx 'NeoLinker.exe'
-          zipinfo -1 "${mac_zip}" | grep -qx "${app}/"
-          zipinfo -1 "${mac_zip}" | grep -qx "${app}/Contents/MacOS/NeoLinker"
+          zipinfo -1 "${mac_zip}" | grep -qE '^[^/]+\.app/$'
+          zipinfo -1 "${mac_zip}" | grep -qE '^[^/]+\.app/Contents/MacOS/NeoLinker$'
       - name: publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
