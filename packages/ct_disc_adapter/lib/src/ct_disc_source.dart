@@ -75,29 +75,49 @@ int ipMulticastIfFor(String operatingSystem) =>
 /// listed this long after the last ct-announce on its ct-disc leg.
 const Duration kCtDiscChannelTimeout = Duration(seconds: 30);
 
-/// Sends one ct-probe per joined NIC, pinning the multicast egress
-/// interface before each send — without IP_MULTICAST_IF every probe
-/// would leave through the default route and subnets behind the other
-/// NICs would never hear the solicitation. A NIC that refuses the
-/// option or the send is skipped, not fatal for the rest.
+/// Opens the throwaway socket one probe leaves through, bound to [nic]'s
+/// own address. A seam for tests; the default touches nothing beyond
+/// that one datagram.
+typedef CtProbeSocketOpener = Future<RawDatagramSocket> Function(
+  NicEndpoint nic,
+);
+
+Future<RawDatagramSocket> openCtProbeSocket(NicEndpoint nic) =>
+    RawDatagramSocket.bind(nic.address, 0);
+
+/// Sends one ct-probe per joined NIC, each through a socket of its own
+/// that is closed right after the send, with the multicast egress
+/// interface pinned first: without IP_MULTICAST_IF every probe would
+/// leave through the default route, and subnets behind the other NICs
+/// would never hear the solicitation.
+///
+/// The listening socket must never carry a probe. On Windows a failed
+/// multicast send reports its error on the socket's next read, and a
+/// listener that sent stops delivering datagrams; `send` still returns
+/// the payload length, so no try/catch sees it. A NIC that refuses the
+/// socket, the option, or the send costs its own probe only.
 Future<void> sendCtProbe(
-  RawDatagramSocket socket,
-  List<NicEndpoint> joinedInterfaces,
-) async {
+  List<NicEndpoint> joinedInterfaces, {
+  CtProbeSocketOpener openSocket = openCtProbeSocket,
+}) async {
   final group = InternetAddress(kCtDiscMulticastGroup);
   final payload = Uint8List.fromList(utf8.encode(kCtProbePayload));
   final sent = <String>{};
   for (final nic in joinedInterfaces) {
-    if (!sent.add(nic.interfaceName)) continue; // one send per interface
+    if (!sent.add(nic.interfaceName)) continue; // one probe per interface
+    RawDatagramSocket? probe;
     try {
-      socket.setRawOption(RawSocketOption(
+      probe = await openSocket(nic);
+      probe.setRawOption(RawSocketOption(
         kIpProtoIpLevel,
         ipMulticastIfFor(Platform.operatingSystem),
         Uint8List.fromList(nic.address.rawAddress.take(4).toList()),
       ));
-      socket.send(payload, group, kCtDiscPort);
+      probe.send(payload, group, kCtDiscPort);
     } catch (_) {
       // One unsendable NIC must not abort the sweep across the rest.
+    } finally {
+      probe?.close();
     }
   }
 }
@@ -153,11 +173,13 @@ final class CtDiscDiscoverySource
       RawDatagramSocket socket,
       List<NicEndpoint> joinedNics,
     )? probeSender,
+    CtProbeSocketOpener? probeSocketOpener,
     bool includeVirtualNics = false,
     DateTime Function()? now,
   })  : _nicEnumerator = nicEnumerator ?? enumerateNicEndpoints,
         _socketFactory = socketFactory,
         _probeSender = probeSender,
+        _probeSocketOpener = probeSocketOpener ?? openCtProbeSocket,
         _includeVirtual = includeVirtualNics,
         _now = now;
 
@@ -169,6 +191,16 @@ final class CtDiscDiscoverySource
     RawDatagramSocket socket,
     List<NicEndpoint> joinedNics,
   )? _probeSender;
+
+  /// Opens the throwaway sockets the default probe sender sends through.
+  final CtProbeSocketOpener _probeSocketOpener;
+
+  /// An injected sender sees [socket] so tests can follow the sweep; the
+  /// default path never sends through the listener (see [sendCtProbe]).
+  Future<void> _probe(RawDatagramSocket socket, List<NicEndpoint> joined) =>
+      _probeSender != null
+          ? _probeSender(socket, joined)
+          : sendCtProbe(joined, openSocket: _probeSocketOpener);
 
   /// NIC pool flag: physical-only by default; the NIC picker widens it
   /// to VPN/virtual adapters. Mutable — [setIncludeVirtualNics] rebinds.
@@ -227,7 +259,7 @@ final class CtDiscDiscoverySource
       // immediate announce instead of waiting out their beacon interval.
       // Isolated so a refusing socket never tears down the listener.
       try {
-        await (_probeSender ?? sendCtProbe)(socket, joinedNics);
+        await _probe(socket, joinedNics);
       } catch (_) {
         // Probe is an accelerator, never a precondition.
       }
@@ -257,7 +289,7 @@ final class CtDiscDiscoverySource
     final socket = _socket;
     if (socket == null) return; // channel down: silent no-op
     try {
-      await (_probeSender ?? sendCtProbe)(socket, joinedNics);
+      await _probe(socket, joinedNics);
     } catch (_) {
       // Same posture as the start-time probe: never fatal.
     }

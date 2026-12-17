@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ct_disc_adapter/ct_disc_adapter.dart';
 import 'package:discovery_domain/discovery_domain.dart';
@@ -433,6 +434,65 @@ void main() {
     });
   });
 
+  group('default probe sender', () {
+    NicEndpoint lo0(String name) => NicEndpoint(
+          interfaceName: name,
+          address: InternetAddress.loopbackIPv4,
+          nicClass: NicClass.physical,
+        );
+
+    test('probes leave through their own sockets, never the listener',
+        () async {
+      // Windows reports a failed multicast send on the socket's next
+      // read, and a listener that sent stops delivering datagrams. That
+      // is what failed the v0.4.1 Windows build on the announce test.
+      final listener = _CountingCloseSocket(
+        await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0),
+        () {},
+      );
+      final probes = <_ProbeSocket>[];
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [lo0('lo0')],
+        socketFactory: (names) async => listener,
+        probeSocketOpener: (nic) async {
+          final probe = _ProbeSocket();
+          probes.add(probe);
+          return probe;
+        },
+      );
+      await source.start();
+      await source.sendProbe();
+
+      expect(listener.sends, 0);
+      expect(probes, hasLength(2)); // one per sweep: start, then a scan
+      final first = probes.first;
+      expect(first.options.single.option,
+          ipMulticastIfFor(Platform.operatingSystem));
+      expect(utf8.decode(first.sends.single.$1), kCtProbePayload);
+      expect(first.sends.single.$2.address, kCtDiscMulticastGroup);
+      expect(first.sends.single.$3, kCtDiscPort);
+      expect(first.closed, isTrue);
+      await source.stop();
+    });
+
+    test('one probe per NIC; a refused socket costs its own NIC only',
+        () async {
+      final opened = <String>[];
+      await sendCtProbe(
+        [lo0('lo0'), lo0('lo0'), lo0('eth1')],
+        openSocket: (nic) async {
+          if (nic.interfaceName == 'lo0') {
+            throw const SocketException('no route');
+          }
+          opened.add(nic.interfaceName);
+          return _ProbeSocket();
+        },
+      );
+
+      expect(opened, ['eth1']);
+    });
+  });
+
   // The composite names a failed start by this channel, so the scan page
   // can tell the user which channel is not scanning.
   test('CT-Disc source declares the CT-Disc channel', () {
@@ -440,8 +500,9 @@ void main() {
   });
 }
 
-/// RawDatagramSocket wrapper counting close() calls: proves a rebind
-/// released the previous socket instead of leaking it. Only the members
+/// RawDatagramSocket wrapper counting close() and send() calls: proves a
+/// rebind released the previous socket instead of leaking it, and that
+/// nothing was ever sent through the listener. Only the members
 /// CtDiscDiscoverySource touches on the factory path are forwarded; the
 /// rest stay on noSuchMethod.
 final class _CountingCloseSocket implements RawDatagramSocket {
@@ -450,6 +511,9 @@ final class _CountingCloseSocket implements RawDatagramSocket {
   final RawDatagramSocket _inner;
   final void Function() onClose;
   bool _closed = false;
+
+  /// Datagrams sent through this socket; a listener must stay at zero.
+  int sends = 0;
 
   @override
   void close() {
@@ -477,14 +541,40 @@ final class _CountingCloseSocket implements RawDatagramSocket {
   Datagram? receive() => _inner.receive();
 
   @override
-  int send(List<int> buffer, InternetAddress address, int port) =>
-      _inner.send(buffer, address, port);
+  int send(List<int> buffer, InternetAddress address, int port) {
+    sends++;
+    return _inner.send(buffer, address, port);
+  }
 
   @override
   void setRawOption(RawSocketOption option) => _inner.setRawOption(option);
 
   // Declared (not inherited) so unforwarded interface members stay legal;
   // anything reaching here is a source change worth failing on.
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Stand-in for the throwaway socket a probe leaves through: records the
+/// egress option and the datagram instead of touching the network.
+final class _ProbeSocket implements RawDatagramSocket {
+  final options = <RawSocketOption>[];
+  final sends = <(Uint8List, InternetAddress, int)>[];
+  bool closed = false;
+
+  @override
+  void close() => closed = true;
+
+  @override
+  int send(List<int> buffer, InternetAddress address, int port) {
+    sends.add((Uint8List.fromList(buffer), address, port));
+    return buffer.length;
+  }
+
+  @override
+  void setRawOption(RawSocketOption option) => options.add(option);
+
+  // Declared (not inherited) so unforwarded interface members stay legal.
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
