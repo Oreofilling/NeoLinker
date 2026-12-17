@@ -108,8 +108,9 @@ enum MacWlanChannel {
 
   static func currentSsid(client: CWWiFiClient) -> String? {
     if let ssid = client.interface()?.ssid(), !ssid.isEmpty { return ssid }
-    let (service, _) = wifiServiceAndDevice()
-    let out = runTool(networksetup, ["-getairportnetwork", service])
+    let (_, device) = wifiServiceAndDevice(client: client)
+    let (out, status) = runTool(networksetup, ["-getairportnetwork", device])
+    guard status == 0 else { return nil }
     // Output line: "Current Wi-Fi Network: NE101_2001CA" (or an error text
     // when not associated).
     guard let line = out.split(separator: "\n").first(where: {
@@ -201,44 +202,61 @@ enum MacWlanChannel {
       }
     }
     // Path 2: networksetup join by SSID string — no scan or location
-    // needed, works for the open device APs; the exit text says so when
-    // the join fails.
-    let (service, _) = wifiServiceAndDevice()
-    var args = ["-setairportnetwork", service, ssid]
+    // needed, works for the open device APs; both exit status and output
+    // text are checked so "Could not find network ..." is not misread as ok.
+    let (_, device) = wifiServiceAndDevice(client: client)
+    var args = ["-setairportnetwork", device, ssid]
     if let password, !password.isEmpty { args.append(password) }
-    let out = runTool(networksetup, args)
+    let (out, status) = runTool(networksetup, args)
     let lower = out.lowercased()
-    return !lower.contains("failed") && !lower.contains("error")
+    return status == 0
+      && !lower.contains("failed")
+      && !lower.contains("error")
+      && !lower.contains("could not find")
   }
 
   // MARK: - Helpers
 
-  /// Resolves the Wi-Fi service name (for networksetup) and device name
-  /// from `-listallhardwareports`; falls back to the conventional
-  /// service "Wi-Fi" on device en0.
-  static func wifiServiceAndDevice() -> (service: String, device: String) {
-    let out = runTool(networksetup, ["-listallhardwareports"])
-    var blocks = out.components(separatedBy: "\n\n").map { block -> (String, String)? in
-      var service = ""
-      var device = ""
-      for line in block.components(separatedBy: "\n") {
-        if line.hasPrefix("Hardware Port:") {
-          service = line.dropFirst("Hardware Port:".count).trimmingCharacters(in: .whitespaces)
-        } else if line.hasPrefix("Device:") {
-          device = line.dropFirst("Device:".count).trimmingCharacters(in: .whitespaces)
+  /// Resolves the Wi-Fi service name and BSD device name (e.g. en0/en1).
+  /// Prefers CoreWLAN's reported interface name, then hardware port names
+  /// containing "Wi-Fi"/"AirPort", falling back to ("Wi-Fi", "en0").
+  static func wifiServiceAndDevice(
+    client: CWWiFiClient
+  ) -> (service: String, device: String) {
+    let cwDevice = client.interface()?.interfaceName
+    let (out, status) = runTool(networksetup, ["-listallhardwareports"])
+    if status == 0 {
+      let blocks = out.components(separatedBy: "\n\n").compactMap {
+        block -> (String, String)? in
+        var service = ""
+        var device = ""
+        for line in block.components(separatedBy: "\n") {
+          if line.hasPrefix("Hardware Port:") {
+            service = line.dropFirst("Hardware Port:".count)
+              .trimmingCharacters(in: .whitespaces)
+          } else if line.hasPrefix("Device:") {
+            device = line.dropFirst("Device:".count)
+              .trimmingCharacters(in: .whitespaces)
+          }
         }
+        guard !service.isEmpty, !device.isEmpty else { return nil }
+        return (service, device)
       }
-      guard !service.isEmpty, !device.isEmpty else { return nil }
-      return (service, device)
-    }.compactMap { $0 }
-    if blocks.isEmpty { blocks = [("Wi-Fi", "en0")] }
-    // Prefer the airport-looking device (en*); the first block otherwise.
-    let pick = blocks.first(where: { $0.1.hasPrefix("en") }) ?? blocks[0]
-    return pick
+      if let cwDevice, let match = blocks.first(where: { $0.1 == cwDevice }) {
+        return match
+      }
+      if let match = blocks.first(where: {
+        let port = $0.0.lowercased()
+        return port.contains("wi-fi") || port.contains("airport")
+      }) {
+        return match
+      }
+    }
+    return ("Wi-Fi", cwDevice ?? "en0")
   }
 
   @discardableResult
-  static func runTool(_ path: String, _ arguments: [String]) -> String {
+  static func runTool(_ path: String, _ arguments: [String]) -> (String, Int32) {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: path)
     task.arguments = arguments
@@ -248,11 +266,11 @@ enum MacWlanChannel {
     do {
       try task.run()
     } catch {
-      return "error: \(error)"
+      return ("error: \(error)", -1)
     }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     task.waitUntilExit()
-    return String(data: data, encoding: .utf8) ?? ""
+    return (String(data: data, encoding: .utf8) ?? "", task.terminationStatus)
   }
 }
 
