@@ -166,6 +166,20 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('empty device name renders serial once and sanitizes export name',
+      (tester) async {
+    controller.sessionHistory
+      ..clear()
+      ..add(receipt('SN/01:BAD', '', 3));
+    await pumpHistory(tester);
+    expect(find.text('SN/01:BAD'), findsOneWidget);
+    await tester.tap(find.text('View receipt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Export receipt'));
+    await tester.pump();
+    expect(exports.last.$1, 'neolinker-receipt-SN01BAD.txt');
+  });
+
   testWidgets('an empty run has no details and cannot be exported', (
     tester,
   ) async {

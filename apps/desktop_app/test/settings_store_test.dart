@@ -97,6 +97,19 @@ void main() {
     expect(SettingsStore(directory: dir.path).load(), isNull);
   });
 
+  test('concurrent saves serialize in call order without corrupting JSON',
+      () async {
+    final dir = tempDir();
+    final store = SettingsStore(directory: dir.path);
+    await Future.wait([
+      store.save(const AppSettings(theme: ThemeMode.dark, locale: Locale('en'))),
+      store.save(const AppSettings(theme: ThemeMode.light, locale: Locale('zh'))),
+    ]);
+    final loaded = SettingsStore(directory: dir.path).load();
+    expect(loaded?.theme, ThemeMode.light);
+    expect(loaded?.locale, const Locale('zh'));
+  });
+
   test('none() is inert: load returns null and save does not write', () async {
     final store = SettingsStore.none();
     expect(store.enabled, isFalse);

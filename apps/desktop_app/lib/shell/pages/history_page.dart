@@ -220,7 +220,8 @@ class _HistoryPageState extends State<HistoryPage> {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    if (receipt.serialNumber.isNotEmpty)
+                    if (receipt.deviceName.isNotEmpty &&
+                        receipt.serialNumber.isNotEmpty)
                       Text(receipt.serialNumber, style: NLType.mono),
                     Text(
                       receipt.sections.isEmpty
@@ -326,7 +327,7 @@ class _ReceiptDialogState extends State<_ReceiptDialog> {
           variant: NLButtonVariant.secondary,
           onPressed: () async {
             final saved = await widget.exportText(
-              'neolinker-receipt-${widget.receipt.serialNumber}.txt',
+              receiptExportFileName(widget.receipt.serialNumber),
               text,
             );
             if (saved) _flash('exported');

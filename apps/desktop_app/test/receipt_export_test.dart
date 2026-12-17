@@ -66,6 +66,19 @@ void main() {
     expect(text, contains(_zh.histEmpty));
   });
 
+  test('receiptExportFileName sanitizes serial numbers and handles blanks', () {
+    expect(
+      receiptExportFileName('NL24Q4-001_A'),
+      'neolinker-receipt-NL24Q4-001_A.txt',
+    );
+    expect(
+      receiptExportFileName('../bad:name/1'),
+      'neolinker-receipt-badname1.txt',
+    );
+    expect(receiptExportFileName(''), 'neolinker-receipt.txt');
+    expect(receiptExportFileName('///'), 'neolinker-receipt.txt');
+  });
+
   test('exportTextFile returns false without a platform channel', () async {
     // No file_selector Windows implementation in the test VM: the save
     // dialog call must fail closed, never throw into the caller.

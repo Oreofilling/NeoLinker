@@ -50,6 +50,7 @@ final class SettingsStore {
   }
 
   final String? _directory;
+  Future<void> _pendingWrite = Future<void>.value();
 
   bool get enabled => _directory != null;
 
@@ -84,9 +85,15 @@ final class SettingsStore {
     }
   }
 
-  Future<void> save(AppSettings settings) async {
+  Future<void> save(AppSettings settings) {
     final dir = _directory;
-    if (dir == null) return;
+    if (dir == null) return Future<void>.value();
+    final write = _pendingWrite.then((_) => _write(dir, settings));
+    _pendingWrite = write;
+    return write;
+  }
+
+  Future<void> _write(String dir, AppSettings settings) async {
     try {
       await Directory(dir).create(recursive: true);
       await File.fromUri(
