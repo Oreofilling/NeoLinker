@@ -8,6 +8,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 /// One parsed announcement.
 final class CtDiscObservation {
@@ -71,6 +72,10 @@ CtDiscObservation? parseCtAnnounce(List<int> datagram) {
   final ip = decoded['ip'];
   final port = decoded['port'];
   if (ip is! String || port is! int) return null;
+  final parsedIp = InternetAddress.tryParse(ip);
+  if (parsedIp == null || parsedIp.type != InternetAddressType.IPv4) {
+    return null;
+  }
 
   final octets = mac.split(':');
   final suffix = '${octets[3]}${octets[4]}${octets[5]}'.toUpperCase();
@@ -80,7 +85,7 @@ CtDiscObservation? parseCtAnnounce(List<int> datagram) {
     macSuffix: suffix,
     rawMac: mac.toLowerCase(),
     product: product,
-    ip: ip,
+    ip: parsedIp.address,
     port: port,
     serialNumber: decoded['sn'] is String ? decoded['sn'] as String : null,
     firmware: decoded['fw'] is String ? decoded['fw'] as String : null,

@@ -149,7 +149,10 @@ List<FieldProblem> validateSection(
       ):
       return [
         // An undeclared APN is optional for automatic SIMs; a declared APN is required.
-        if (apn.isNotEmpty) ..._required('apn', apn, 64, declaredFields),
+        if (declaredFields.contains('apn'))
+          ..._required('apn', apn, 64, declaredFields)
+        else if (apn.isNotEmpty)
+          ..._gate('apn', apn, declaredFields),
         ..._optional('username', username, 64, declaredFields),
         ..._optional('password', password, 128, declaredFields),
         if (pin != null && pin.isNotEmpty) ...[
@@ -180,22 +183,25 @@ List<FieldProblem> validateSection(
       return [
         if (declaredFields.contains('ip_mode') && !_ipModeValues.contains(ipMode))
           const FieldProblem('ip_mode', FieldProblemCode.invalidValue),
-        if (ipMode == 'static') ...[
-          // static needs all three addresses, each a valid dotted quad.
-          ..._required('ip', ip ?? '', 15, declaredFields),
-          ..._required('gateway', gateway ?? '', 15, declaredFields),
-          ..._required('netmask', netmask ?? '', 15, declaredFields),
+        if (ipMode == 'static')
+          // static needs all three declared addresses, each a valid dotted quad.
           for (final (field, value) in [
             ('ip', ip),
             ('gateway', gateway),
             ('netmask', netmask),
-          ])
-            if (value != null && value.isNotEmpty) ...[
+          ]) ...[
+            if (value == null || value.isEmpty) ...[
+              if (declaredFields.contains(field))
+                FieldProblem(field, FieldProblemCode.required),
+            ] else ...[
               ..._gate(field, value, declaredFields),
-              if (declaredFields.contains(field) && !RegExp(_ipv4Pattern).hasMatch(value))
-                FieldProblem(field, FieldProblemCode.invalidFormat),
+              if (declaredFields.contains(field)) ...[
+                if (_length(field, value, 1, 15) case final problem?) problem,
+                if (!RegExp(_ipv4Pattern).hasMatch(value))
+                  FieldProblem(field, FieldProblemCode.invalidFormat),
+              ],
             ],
-        ],
+          ],
       ];
     case CommSection(:final type):
       final wire = type.wireName;

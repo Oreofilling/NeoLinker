@@ -159,8 +159,10 @@ class _ScanPageState extends State<ScanPage> {
     AppLocalizations l,
     DiscoveryCandidate device,
   ) async {
-    final host = device.host!;
-    final url = Uri.parse('https://$host/');
+    final host = device.host;
+    if (host == null || host.isEmpty) return;
+    final url = Uri.tryParse('https://$host/');
+    if (url == null || !isSafeDeviceWebUrl(url)) return;
     final probe = widget.hostProbe ?? probeHostPort;
     final reachable = await probe(host, 443);
     if (!mounted) return;

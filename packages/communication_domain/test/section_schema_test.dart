@@ -146,6 +146,20 @@ void main() {
       expect(buildSectionPayload(section, declaredFields: const []), {});
     });
 
+    test('declared APN is required when empty', () {
+      expect(
+        validateSection(
+          const CellularSection.empty(),
+          declaredFields: const ['apn'],
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'apn' && p.code == FieldProblemCode.required,
+          ),
+        ),
+      );
+    });
+
     test('PIN is 4-8 digits, auth is enumerated, and roaming requires declaration', () {
       expect(
         validateSection(
@@ -311,6 +325,16 @@ void main() {
             (p) => p.field == 'ip' && p.code == FieldProblemCode.invalidFormat,
           ),
         ),
+      );
+      // Undeclared static IP fields report notDeclared once each, and empty
+      // undeclared fields are not reported as required.
+      final undeclaredProblems = validateSection(
+        const EthernetSection(ipMode: 'static', ip: '192.168.1.100'),
+        declaredFields: const ['ip_mode'],
+      );
+      expect(
+        undeclaredProblems,
+        [const FieldProblem('ip', FieldProblemCode.notDeclared)],
       );
     });
   });

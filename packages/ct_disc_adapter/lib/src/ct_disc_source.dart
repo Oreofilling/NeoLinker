@@ -55,9 +55,21 @@ int ipAddMembershipFor(String operatingSystem) =>
 /// waiting for its next beacon interval.
 const String kCtProbePayload = '{"type":"ct-probe"}';
 
-/// IP_MULTICAST_IF option number (in_addr payload). Unlike membership
-/// numbering this value is 2 on Linux, Windows and macOS alike.
-const int kIpMulticastIfOption = 2;
+/// IP_MULTICAST_IF under BSD/Winsock2 numbering (ws2ipdef.h on Windows,
+/// netinet/in.h on macOS).
+const int kIpMulticastIfBsd = 9;
+
+/// IP_MULTICAST_IF under Linux (uapi/linux/in.h).
+const int kIpMulticastIfLinux = 32;
+
+/// Resolves the IP_MULTICAST_IF option number (in_addr payload) for
+/// [operatingSystem].
+///
+/// Like IP_ADD_MEMBERSHIP, the option number is platform-specific: Linux
+/// defines 32 (2 is IP_TTL), while Windows (ws2ipdef.h) and macOS
+/// (netinet/in.h) define 9 (2 is IP_HDRINCL).
+int ipMulticastIfFor(String operatingSystem) =>
+    operatingSystem == 'linux' ? kIpMulticastIfLinux : kIpMulticastIfBsd;
 
 /// Channel liveness timeout (CT-Disc v1.2.0 §5): a discovered row stays
 /// listed this long after the last ct-announce on its ct-disc leg.
@@ -80,7 +92,7 @@ Future<void> sendCtProbe(
     try {
       socket.setRawOption(RawSocketOption(
         kIpProtoIpLevel,
-        kIpMulticastIfOption,
+        ipMulticastIfFor(Platform.operatingSystem),
         Uint8List.fromList(nic.address.rawAddress.take(4).toList()),
       ));
       socket.send(payload, group, kCtDiscPort);

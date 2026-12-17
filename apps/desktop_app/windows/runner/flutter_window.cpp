@@ -114,31 +114,50 @@ std::string PairingStatusName(DevicePairingResultStatus status) {
 
 winrt::fire_and_forget PairBluetoothDevice(
     std::string device_id,
-    std::unique_ptr<PairingMethodResult> method_result) {
+    std::unique_ptr<PairingMethodResult> method_result,
+    std::shared_ptr<std::atomic<bool>> alive) {
+  auto reply_success = [&](EncodableValue value) {
+    if (alive->load(std::memory_order_acquire)) {
+      method_result->Success(std::move(value));
+    }
+  };
+  auto reply_error = [&](const std::string& code, const std::string& message,
+                         const EncodableValue& details = EncodableValue()) {
+    if (alive->load(std::memory_order_acquire)) {
+      if (details.IsNull()) {
+        method_result->Error(code, message);
+      } else {
+        method_result->Error(code, message, details);
+      }
+    }
+  };
   try {
     const auto address = ParseBluetoothAddress(device_id);
     if (!address.has_value()) {
-      method_result->Error("invalid-address",
-                           "Expected a 48-bit Bluetooth address: " + device_id);
+      reply_error("invalid-address",
+                  "Expected a 48-bit Bluetooth address: " + device_id);
       co_return;
     }
 
     const BluetoothLEDevice device =
         co_await BluetoothLEDevice::FromBluetoothAddressAsync(*address);
+    if (!alive->load(std::memory_order_acquire)) {
+      co_return;
+    }
     if (!device) {
-      method_result->Error("device-not-found",
-                           "Windows could not resolve the Bluetooth device");
+      reply_error("device-not-found",
+                  "Windows could not resolve the Bluetooth device");
       co_return;
     }
 
     const auto pairing = device.DeviceInformation().Pairing();
     if (pairing.IsPaired()) {
-      method_result->Success(EncodableValue("AlreadyPaired"));
+      reply_success(EncodableValue("AlreadyPaired"));
       co_return;
     }
     if (!pairing.CanPair()) {
-      method_result->Error("not-pairable",
-                           "Windows reports that the device cannot be paired");
+      reply_error("not-pairable",
+                  "Windows reports that the device cannot be paired");
       co_return;
     }
 
@@ -152,26 +171,26 @@ winrt::fire_and_forget PairBluetoothDevice(
     const auto result = co_await custom_pairing.PairAsync(
         DevicePairingKinds::ConfirmOnly,
         DevicePairingProtectionLevel::Encryption);
+    if (!alive->load(std::memory_order_acquire)) {
+      co_return;
+    }
     const auto status = result.Status();
     const auto status_name = PairingStatusName(status);
     if (status == DevicePairingResultStatus::Paired ||
         status == DevicePairingResultStatus::AlreadyPaired) {
-      method_result->Success(
-          EncodableValue("CustomPairAsync/" + status_name));
+      reply_success(EncodableValue("CustomPairAsync/" + status_name));
       co_return;
     }
 
-    method_result->Error(
-        "pair-failed",
-        "Windows CustomPairAsync(ConfirmOnly, Encryption) status: " +
-            status_name,
-        EncodableValue(static_cast<int32_t>(status)));
+    reply_error("pair-failed",
+                "Windows CustomPairAsync(ConfirmOnly, Encryption) status: " +
+                    status_name,
+                EncodableValue(static_cast<int32_t>(status)));
   } catch (const winrt::hresult_error& error) {
-    method_result->Error(
-        "pair-exception", winrt::to_string(error.message()),
-        EncodableValue(static_cast<int64_t>(error.code().value)));
+    reply_error("pair-exception", winrt::to_string(error.message()),
+                EncodableValue(static_cast<int64_t>(error.code().value)));
   } catch (const std::exception& error) {
-    method_result->Error("pair-exception", error.what());
+    reply_error("pair-exception", error.what());
   }
 }
 
@@ -206,9 +225,11 @@ bool FlutterWindow::OnCreate() {
       std::make_unique<flutter::MethodChannel<EncodableValue>>(
           flutter_controller_->engine()->messenger(), kPairingChannel,
           &flutter::StandardMethodCodec::GetInstance());
+  alive_->store(true, std::memory_order_release);
+  auto alive = alive_;
   pairing_channel_->SetMethodCallHandler(
-      [](const flutter::MethodCall<EncodableValue>& call,
-         std::unique_ptr<PairingMethodResult> result) {
+      [alive](const flutter::MethodCall<EncodableValue>& call,
+              std::unique_ptr<PairingMethodResult> result) {
         if (call.method_name() == "log") {
           const auto* line = std::get_if<std::string>(call.arguments());
           if (line == nullptr) {
@@ -229,7 +250,7 @@ bool FlutterWindow::OnCreate() {
           result->Error("invalid-arguments", "pair expects a device ID string");
           return;
         }
-        PairBluetoothDevice(*device_id, std::move(result));
+        PairBluetoothDevice(*device_id, std::move(result), alive);
       });
 
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
@@ -247,6 +268,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  alive_->store(false, std::memory_order_release);
   pairing_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -271,7 +293,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

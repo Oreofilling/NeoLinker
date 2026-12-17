@@ -62,7 +62,7 @@ class _ResultPageState extends State<ResultPage> {
     final receipt = controller.sessionHistory.lastOrNull;
     if (receipt == null) return;
     final saved = await exportTextFile(
-      'neolinker-receipt-${receipt.serialNumber}.txt',
+      receiptExportFileName(receipt.serialNumber),
       formatReceiptText(receipt, l),
     );
     if (saved && mounted) _flash(_ResultFeedback.exported);

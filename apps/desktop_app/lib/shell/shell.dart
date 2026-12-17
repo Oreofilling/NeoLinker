@@ -259,7 +259,11 @@ class _AppShellState extends State<AppShell> {
               ],
             ),
           ),
-          _sidebarFooter(c, l),
+          ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) =>
+                _sidebarFooter(c, AppLocalizations.of(context)!),
+          ),
         ],
       ),
     );
@@ -402,12 +406,18 @@ class _AppShellState extends State<AppShell> {
           // right edge (v6 right-corner ask); each badge ellipsizes when the
           // bar gets narrow instead of pushing the toggles off-screen.
           Expanded(
-            child: Row(
-              children: [
-                Flexible(child: _bleBadge(c, l)),
-                const SizedBox(width: 8),
-                Flexible(child: _phaseBadge(c, l)),
-              ],
+            child: ListenableBuilder(
+              listenable: controller,
+              builder: (context, _) {
+                final liveL = AppLocalizations.of(context)!;
+                return Row(
+                  children: [
+                    Flexible(child: _bleBadge(c, liveL)),
+                    const SizedBox(width: 8),
+                    Flexible(child: _phaseBadge(c, liveL)),
+                  ],
+                );
+              },
             ),
           ),
           const SizedBox(width: 12),
@@ -474,13 +484,15 @@ class _AppShellState extends State<AppShell> {
       SessionPhase.editingConfig => l.tbStateConfig,
       SessionPhase.delivering => l.tbStateDelivering,
       SessionPhase.operationError => l.tbStateDeliverFailed,
+      SessionPhase.linkLost => l.tbStateLinkLost,
       SessionPhase.completed => l.tbStateDone,
       _ => l.tbStateScanning,
     };
     final variant = switch (phase) {
       SessionPhase.connectionError ||
       SessionPhase.capabilityError ||
-      SessionPhase.operationError => NLBadgeVariant.error,
+      SessionPhase.operationError ||
+      SessionPhase.linkLost => NLBadgeVariant.error,
       SessionPhase.completed => NLBadgeVariant.success,
       SessionPhase.connecting ||
       SessionPhase.readingCapabilities ||

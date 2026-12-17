@@ -64,6 +64,16 @@ String formatHistoryText(List<SessionReceipt> receipts, AppLocalizations l) {
   return buffer.toString();
 }
 
+/// Safe default filename for exporting a single receipt. Keeps ASCII
+/// alphanumerics, dashes, and underscores; falls back to a plain filename
+/// when [serialNumber] is empty or contains no safe characters.
+String receiptExportFileName(String serialNumber) {
+  final safe = serialNumber.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+  return safe.isEmpty
+      ? 'neolinker-receipt.txt'
+      : 'neolinker-receipt-$safe.txt';
+}
+
 /// Save-text-elsewhere flow: native save dialog → write. Returns true only
 /// when the bytes landed on disk.
 Future<bool> exportTextFile(String defaultName, String text) async {

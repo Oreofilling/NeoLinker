@@ -207,7 +207,7 @@ class SectionFormCard extends StatelessWidget {
           context,
           field,
           options,
-          options.contains(current) ? current : options.first,
+          options.contains(current) ? current : options.firstOrNull,
         );
       default:
         return const SizedBox.shrink();

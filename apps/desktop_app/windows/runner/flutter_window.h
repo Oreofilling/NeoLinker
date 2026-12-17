@@ -6,6 +6,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
 
+#include <atomic>
 #include <memory>
 
 #include "win32_window.h"
@@ -36,6 +37,11 @@ class FlutterWindow : public Win32Window {
   // statuses for Dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       pairing_channel_;
+
+  // Shared liveness flag cleared in OnDestroy so detached WinRT pairing
+  // coroutines never reply into a torn-down Flutter engine.
+  std::shared_ptr<std::atomic<bool>> alive_ =
+      std::make_shared<std::atomic<bool>>(true);
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

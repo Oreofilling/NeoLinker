@@ -1143,7 +1143,7 @@ void main() {
     expect(find.text(_zh.histRunScope), findsOneWidget);
     expect(find.textContaining(_zh.histSub), findsOneWidget);
     expect(
-      tester.widget<NLButton>(find.widgetWithText(NLButton, _zh.btnExportReceipt)).onPressed,
+      tester.widget<NLButton>(find.widgetWithText(NLButton, _zh.btnExportHistory)).onPressed,
       isNull,
     );
 
@@ -1372,7 +1372,7 @@ void main() {
 
     // A new app instance with saved Chinese settings must override an English system
     // locale. Write settings synchronously to avoid a race.
-    File('${dir.path}\\settings.json').writeAsStringSync('{"locale":"zh"}\n');
+    File.fromUri(dir.uri.resolve('settings.json')).writeAsStringSync('{"locale":"zh"}\n');
     await tester.pumpWidget(
       NeoLinkerApp(
         controller: controller,

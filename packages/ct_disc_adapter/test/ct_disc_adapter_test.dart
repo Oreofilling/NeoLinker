@@ -41,6 +41,12 @@ void main() {
             '"ip":"1.2.3.4","port":80}',
         '{"type":"ct-announce","product":42,"mac":"aa:bb:cc:dd:ee:ff",'
             '"ip":"1.2.3.4","port":80}',
+        '{"type":"ct-announce","product":"NE503","mac":"aa:bb:cc:dd:ee:ff",'
+            '"ip":"127.0.0.1/?a=1&calc.exe","port":443}', // shell injection ip
+        '{"type":"ct-announce","product":"NE503","mac":"aa:bb:cc:dd:ee:ff",'
+            '"ip":"evil.example","port":443}', // hostname, not IPv4
+        '{"type":"ct-announce","product":"NE503","mac":"aa:bb:cc:dd:ee:ff",'
+            '"ip":"::1","port":443}', // IPv6, not IPv4
         '[1,2,3]', // not an object
         '',
       ]) {
@@ -95,6 +101,16 @@ void main() {
       expect(ipAddMembershipFor('windows'), 12);
       expect(ipAddMembershipFor('macos'), 12);
       expect(ipAddMembershipFor('linux'), 35);
+    });
+  });
+
+  group('ipMulticastIfFor', () {
+    test('option number follows the OS numbering', () {
+      // Windows (ws2ipdef.h) and macOS (netinet/in.h) define IP_MULTICAST_IF
+      // as 9; Linux (uapi/linux/in.h) defines it as 32.
+      expect(ipMulticastIfFor('windows'), 9);
+      expect(ipMulticastIfFor('macos'), 9);
+      expect(ipMulticastIfFor('linux'), 32);
     });
   });
 
