@@ -323,4 +323,91 @@ void main() {
     expect(_field('webhook', 'header'), findsOneWidget);
     expect(_field('webhook', 'secret'), findsNothing);
   });
+
+  testWidgets(
+      'removing an accidentally opened Webhook lets MQTT deliver alone', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    final device = _serverDevice('NE301');
+    final controller = _controller(source, (_) => device);
+    addTearDown(source.close);
+    addTearDown(device.close);
+    addTearDown(controller.dispose);
+
+    await _mount(tester, controller);
+    await _connect(tester, source, controller, model: 'NE301');
+
+    // Open MQTT and fill host, then open Webhook by mistake and remove it
+    // from inside the module pane.
+    await _openModule(tester, _zh.secMqtt);
+    await _enter(tester, 'mqtt', 'host', 'broker.example.com');
+    await tester.tap(find.text(_zh.cfgBackToModules));
+    await _pump(tester);
+
+    await _openModule(tester, _zh.secWebhook);
+    // Focus and type into a field before removing the active section to cover
+    // safe controller disposal while EditableText unmounts.
+    await _enter(tester, 'webhook', 'url', 'https://temp.example.com/hook');
+    expect(controller.editingSections, ['mqtt', 'webhook']);
+    final removeActive = find.byKey(const ValueKey('config.removeActive.webhook'));
+    expect(removeActive, findsOneWidget);
+    await tester.tap(removeActive);
+    await _pump(tester);
+    expect(controller.editingSections, ['mqtt']);
+
+    // Reopen Webhook, return to list, and remove it via the row close button.
+    await _openModule(tester, _zh.secWebhook);
+    await tester.tap(find.text(_zh.cfgBackToModules));
+    await _pump(tester);
+    expect(controller.editingSections, ['mqtt', 'webhook']);
+    final removeRow = find.byKey(const ValueKey('config.remove.webhook'));
+    expect(removeRow, findsOneWidget);
+    await tester.tap(removeRow);
+    await _pump(tester);
+    expect(controller.editingSections, ['mqtt']);
+
+    await _submit(tester);
+    expect(controller.phase, SessionPhase.completed);
+    expect(device.lastConfigSet, {
+      'mqtt': {
+        'enable': true,
+        'host': 'broker.example.com',
+        'port': 8883,
+      },
+    });
+  });
+
+  testWidgets('disabled Webhook submits without requiring a URL', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    final device = _serverDevice('NE301');
+    final controller = _controller(source, (_) => device);
+    addTearDown(source.close);
+    addTearDown(device.close);
+    addTearDown(controller.dispose);
+
+    await _mount(tester, controller);
+    await _connect(tester, source, controller, model: 'NE301');
+
+    await _openModule(tester, _zh.secMqtt);
+    await _enter(tester, 'mqtt', 'host', 'broker.example.com');
+    await tester.tap(find.text(_zh.cfgBackToModules));
+    await _pump(tester);
+
+    // Open Webhook without enabling it or entering a URL.
+    await _openModule(tester, _zh.secWebhook);
+    await _submit(tester);
+
+    expect(controller.phase, SessionPhase.completed);
+    expect(device.lastConfigSet, {
+      'mqtt': {
+        'enable': true,
+        'host': 'broker.example.com',
+        'port': 8883,
+      },
+      'webhook': {'enable': false},
+    });
+  });
 }

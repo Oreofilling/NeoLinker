@@ -47,6 +47,7 @@ class ConfigPage extends StatefulWidget {
 
 class _ConfigPageState extends State<ConfigPage> {
   final Map<String, TextEditingController> _textControllers = {};
+  final Set<TextEditingController> _staleControllers = {};
 
   /// Module whose form is on screen (null = the module list). Page-local on
   /// purpose: the controller owns the drafts; this only picks the view.
@@ -68,12 +69,37 @@ class _ConfigPageState extends State<ConfigPage> {
     for (final textController in _textControllers.values) {
       textController.dispose();
     }
+    _disposeStaleControllers();
     super.dispose();
   }
 
-  /// Creates controllers for text fields of the editing sections (the field
-  /// must also be declared by the capability, otherwise no input exists).
+  void _disposeStaleControllers() {
+    if (_staleControllers.isEmpty) return;
+    final batch = _staleControllers.toList();
+    _staleControllers.clear();
+    for (final textController in batch) {
+      textController.dispose();
+    }
+  }
+
+  /// Creates controllers for text fields of the editing sections and schedules
+  /// disposal for sections removed from the round after the current frame so
+  /// any unmounting EditableText detaches cleanly before disposal.
   void _ensureTextControllers() {
+    final active = controller.editingSections.toSet();
+    final staleKeys = [
+      for (final key in _textControllers.keys)
+        if (!active.contains(key.split('.').first)) key,
+    ];
+    if (staleKeys.isNotEmpty) {
+      for (final key in staleKeys) {
+        final removed = _textControllers.remove(key);
+        if (removed != null) _staleControllers.add(removed);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _disposeStaleControllers();
+      });
+    }
     for (final name in controller.editingSections) {
       final declared = controller.capabilities!.sections
           .firstWhere((section) => section.name == name)
@@ -269,7 +295,10 @@ class _ConfigPageState extends State<ConfigPage> {
         // again on every back; the open module keeps its page through
         // delivering / rejection. A dropped link freezes whatever view is
         // up under a modal (drafts are kept, reconnect resumes in place).
-        final onList = choosing || _activeSection == null;
+        final onList =
+            choosing ||
+            _activeSection == null ||
+            !controller.editingSections.contains(_activeSection);
         final left = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -613,6 +642,7 @@ class _ConfigPageState extends State<ConfigPage> {
     required bool delivering,
   }) {
     final tappable = section.configurable && !delivering;
+    final inRound = controller.editingSections.contains(section.name);
     final filled = _sectionFilledCount(section.name);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -693,6 +723,27 @@ class _ConfigPageState extends State<ConfigPage> {
                     filled > 0 ? l.cfgRowFilled(filled) : l.cfgRowEmpty,
                     filled > 0,
                   ),
+                  if (inRound) ...[
+                    const SizedBox(width: 4),
+                    IconButton(
+                      key: ValueKey('config.remove.${section.name}'),
+                      tooltip: l.cfgRemoveModule,
+                      icon: Icon(
+                        Icons.close,
+                        size: 15,
+                        color: c.mutedForeground,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 24,
+                        minHeight: 24,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: delivering
+                          ? null
+                          : () => _removeSection(section.name),
+                    ),
+                  ],
                   const SizedBox(width: 6),
                 ],
                 Icon(
@@ -752,6 +803,13 @@ class _ConfigPageState extends State<ConfigPage> {
 
   void _backToModules() => setState(() => _activeSection = null);
 
+  void _removeSection(String name) {
+    controller.removeSection(name);
+    if (_activeSection == name) {
+      setState(() => _activeSection = null);
+    }
+  }
+
   /// One module on screen: back button on top, the module's form below.
   /// The form's fields/problems/text controllers come from the controller's
   /// drafts — switching modules never drops what was typed.
@@ -762,12 +820,25 @@ class _ConfigPageState extends State<ConfigPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        NLButton(
-          label: l.cfgBackToModules,
-          icon: Icons.arrow_back,
-          variant: NLButtonVariant.secondary,
-          size: NLButtonSize.sm,
-          onPressed: delivering ? null : _backToModules,
+        Row(
+          children: [
+            NLButton(
+              label: l.cfgBackToModules,
+              icon: Icons.arrow_back,
+              variant: NLButtonVariant.secondary,
+              size: NLButtonSize.sm,
+              onPressed: delivering ? null : _backToModules,
+            ),
+            const Spacer(),
+            NLButton(
+              key: ValueKey('config.removeActive.$name'),
+              label: l.cfgRemoveModule,
+              icon: Icons.close,
+              variant: NLButtonVariant.ghost,
+              size: NLButtonSize.sm,
+              onPressed: delivering ? null : () => _removeSection(name),
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         SectionFormCard(

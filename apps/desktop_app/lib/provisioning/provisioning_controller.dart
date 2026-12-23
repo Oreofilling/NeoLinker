@@ -983,6 +983,33 @@ class ProvisioningController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Removes an opened section from this editing round so it is neither
+  /// validated nor included in the delivered config.set payload. Reopening
+  /// the section later re-seeds from the cached config.get snapshot.
+  void removeSection(String name) {
+    if (_machine.phase != SessionPhase.editingConfig) return;
+    if (!editingSections.contains(name)) return;
+    editingSections = [
+      for (final section in editingSections)
+        if (section != name) section,
+    ];
+    drafts = {
+      for (final entry in drafts.entries)
+        if (entry.key != name) entry.key: entry.value,
+    };
+    sectionProblems = {
+      for (final entry in sectionProblems.entries)
+        if (entry.key != name) entry.key: entry.value,
+    };
+    if (scanSection == name) {
+      scanSection = null;
+      scanItems = const [];
+      scanMore = false;
+      _scanCursor = '';
+    }
+    notifyListeners();
+  }
+
   /// Fills drafts from config.get read-back (declared fields only; masked
   /// secrets are skipped).
   Future<void> _prefillDrafts() async {
@@ -1058,6 +1085,7 @@ class ProvisioningController extends ChangeNotifier {
     if (_machine.phase != SessionPhase.editingConfig) return;
     final session = _session;
     if (session == null) return;
+    if (editingSections.isEmpty) return;
 
     // Field-level validation runs per section (validateSection reports bare
     // field names); section-level gating comes from assembly.

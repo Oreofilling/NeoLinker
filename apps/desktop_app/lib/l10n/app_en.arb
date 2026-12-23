@@ -299,6 +299,7 @@
   "cfgRowFilled": "{count} field(s) filled",
   "@cfgRowFilled": { "placeholders": { "count": { "type": "int" } } },
   "cfgBackToModules": "Back to modules",
+  "cfgRemoveModule": "Remove from delivery",
   "cfgEmptyRound": "No module opened yet — open one to start configuring",
   "cfgDeviceInfo": "Device info",
   "cfgPreview": "Delivery preview",
