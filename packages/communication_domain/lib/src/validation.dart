@@ -213,6 +213,7 @@ List<FieldProblem> validateSection(
           FieldProblem('type', FieldProblemCode.invalidValue, wire),
       ];
     case MqttSection(
+        :final enable,
         :final host,
         :final port,
         :final clientId,
@@ -225,7 +226,10 @@ List<FieldProblem> validateSection(
       return [
         if (!declaredFields.contains('enable'))
           const FieldProblem('enable', FieldProblemCode.notDeclared),
-        ..._required('host', host, 128, declaredFields),
+        if (enable)
+          ..._required('host', host, 128, declaredFields)
+        else
+          ..._optional('host', host, 128, declaredFields),
         if (!declaredFields.contains('port'))
           const FieldProblem('port', FieldProblemCode.notDeclared)
         else if (port < 1 || port > 65535)
@@ -250,12 +254,12 @@ List<FieldProblem> validateSection(
             FieldProblem('qos', FieldProblemCode.invalidValue, '$qos'),
         ],
       ];
-    case WebhookSection(:final url, :final secret, :final header):
+    case WebhookSection(:final enable, :final url, :final secret, :final header):
       return [
         if (!declaredFields.contains('enable'))
           const FieldProblem('enable', FieldProblemCode.notDeclared),
         if (url.isEmpty) ...[
-          if (declaredFields.contains('url'))
+          if (enable && declaredFields.contains('url'))
             const FieldProblem('url', FieldProblemCode.required),
         ] else ...[
           ..._gate('url', url, declaredFields),

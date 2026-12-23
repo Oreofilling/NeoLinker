@@ -13,7 +13,7 @@ actual NE101/NE301 storage. Request envelopes, capability declarations,
 scanning, error codes, and timeouts are in the protocol document.
 
 The field tables are interpreted through each device's capability report.
-The current client supports NE101, NE301, and EK410 BLE provisioning;
+The current client supports NE101, NE301, NE302, and EK410 BLE provisioning;
 firmware-specific storage mappings below describe the documented NE101/NE301
 baseline and are not a substitute for runtime capabilities.
 

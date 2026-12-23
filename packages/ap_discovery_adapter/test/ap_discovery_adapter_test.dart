@@ -30,6 +30,12 @@ void main() {
       expect(info?.modelHint, 'NE301');
     });
 
+    test('NE302 underscore SSID yields the NE302 model hint', () {
+      final info = parseApSsid('NE302_A1B2C3');
+      expect(info?.macSuffix, 'A1B2C3');
+      expect(info?.modelHint, 'NE302');
+    });
+
     test('NE503 family and prefixed sub-models are accepted', () {
       expect(parseApSsid('NE503_A1B2C3')?.modelHint, 'NE503');
       // Prefix rule: a family-prefixed sub-model still starts with NE503.
@@ -210,6 +216,7 @@ void main() {
     test('families map to their factory softAP addresses', () {
       expect(softapHostForModel('NE101'), '192.168.1.1');
       expect(softapHostForModel('NE301'), '192.168.10.10');
+      expect(softapHostForModel('NE302'), '192.168.10.10');
       expect(softapHostForModel('NE503'), '10.0.0.1');
       expect(softapHostForModel('EK410'), '192.168.4.1');
     });
@@ -244,6 +251,7 @@ void main() {
     test('open-AP families and unknown hints resolve to null', () {
       expect(softapPasswordForModel('NE101'), isNull);
       expect(softapPasswordForModel('NE301'), isNull);
+      expect(softapPasswordForModel('NE302'), isNull);
       expect(softapPasswordForModel('NE503'), isNull);
       expect(softapPasswordForModel(null), isNull);
       expect(softapPasswordForModel('SOMEBRAND'), isNull);

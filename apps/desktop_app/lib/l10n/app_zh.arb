@@ -300,6 +300,7 @@
   "cfgRowFilled": "已填 {count} 项",
   "@cfgRowFilled": { "placeholders": { "count": { "type": "int" } } },
   "cfgBackToModules": "返回模块选择",
+  "cfgRemoveModule": "移出待下发",
   "cfgEmptyRound": "尚未打开任何模块——点开一个模块开始配置",
   "cfgDeviceInfo": "设备信息",
   "cfgPreview": "下发预览",

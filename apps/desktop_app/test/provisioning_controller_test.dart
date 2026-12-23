@@ -701,6 +701,63 @@ void main() {
     );
 
     test(
+      'removeSection drops a module from the round and allows clean reopen',
+      () async {
+        final source = FakeSource();
+        final device = FakeCtDevice(
+          storedConfig: const {
+            'wifi': {'ssid': 'Office-2.4G'},
+            'mqtt': {
+              'enable': true,
+              'host': 'mqtt.example.com',
+              'port': 8883,
+            },
+          },
+        );
+        final controller = await connectedToCaps(source, device);
+
+        await controller.openSection('mqtt');
+        await until(() => controller.prefillDone, 'prefill did not finish');
+        await controller.openSection('wifi');
+        expect(controller.editingSections, ['wifi', 'mqtt']);
+
+        // Removing an invalid or unneeded module clears its draft and
+        // problems so the remaining module can still be submitted.
+        controller.updateDraft(const WifiSection(ssid: '', password: ''));
+        expect(controller.sectionProblems['wifi'], isNotEmpty);
+        controller.removeSection('wifi');
+        expect(controller.editingSections, ['mqtt']);
+        expect(controller.drafts.containsKey('wifi'), isFalse);
+        expect(controller.sectionProblems.containsKey('wifi'), isFalse);
+
+        // Removing the last section empties the round and blocks submit.
+        controller.removeSection('mqtt');
+        expect(controller.editingSections, isEmpty);
+        await controller.submit();
+        expect(controller.phase, SessionPhase.editingConfig);
+        expect(device.lastConfigSet, isNull);
+
+        // Reopening re-seeds from the cached config.get snapshot and submits
+        // only that module.
+        await controller.openSection('mqtt');
+        expect(controller.editingSections, ['mqtt']);
+        expect(
+          (controller.drafts['mqtt'] as MqttSection).host,
+          'mqtt.example.com',
+        );
+        await controller.submit();
+        expect(controller.phase, SessionPhase.completed);
+        expect(device.lastConfigSet, {
+          'mqtt': {
+            'enable': true,
+            'host': 'mqtt.example.com',
+            'port': 8883,
+          },
+        });
+      },
+    );
+
+    test(
       'submit stores both sections then finish returns to scanning',
       () async {
         final source = FakeSource();

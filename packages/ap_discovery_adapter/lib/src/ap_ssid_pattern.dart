@@ -12,7 +12,13 @@ library;
 /// fit the legacy `<MODEL>_<SUFFIX>` shape (a printer, a demo board) are
 /// noise: the legacy form is only recognized when the model segment
 /// starts with one of these families.
-const List<String> kApModelPrefixes = ['NE101', 'NE301', 'NE503', 'EK410'];
+const List<String> kApModelPrefixes = [
+  'NE101',
+  'NE301',
+  'NE302',
+  'NE503',
+  'EK410',
+];
 
 /// Default device softAP address per family (factory config mode). The
 /// CT-Prov HTTP binding is served on the device's own AP-side address,
@@ -21,6 +27,7 @@ const List<String> kApModelPrefixes = ['NE101', 'NE301', 'NE503', 'EK410'];
 const Map<String, String> kApDefaultHostByModel = {
   'NE101': '192.168.1.1',
   'NE301': '192.168.10.10',
+  'NE302': '192.168.10.10',
   'NE503': '10.0.0.1',
   'EK410': '192.168.4.1',
 };

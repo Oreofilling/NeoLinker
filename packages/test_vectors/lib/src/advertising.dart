@@ -116,6 +116,19 @@ final List<AdvertisingVector> kAdvertisingVectors = [
     },
   ),
   AdvertisingVector(
+    id: 'adv-ne302',
+    description: 'NE302 model code 0x05 / A1B2C3 / PROVISIONABLE',
+    advData: _adv(formatVersion: 0x01, modelCode: 0x05, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x02),
+    expect: {
+      'formatVersion': 1,
+      'modelCode': 0x05,
+      'modelCodeName': 'NE302',
+      'macSuffix': 'A1B2C3',
+      'busy': false,
+      'provisionable': true,
+    },
+  ),
+  AdvertisingVector(
     id: 'adv-unknown-model',
     description: 'Unknown model_code 0x3C remains visible, parseable, and connectable',
     advData: _adv(formatVersion: 0x01, modelCode: 0x3C, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x02),
@@ -206,6 +219,12 @@ final List<NameVector> kNameVectors = [
     description: 'EK410 advertised name uses EK410-<MAC6>',
     scanResponse: _scanRsp('EK410-A1B2C3'),
     expect: {'name': 'EK410-A1B2C3', 'modelPrefix': 'EK410', 'macSuffix': 'A1B2C3'},
+  ),
+  NameVector(
+    id: 'name-ne302',
+    description: 'NE302 advertised name uses NE302-<MAC6>',
+    scanResponse: _scanRsp('NE302-A1B2C3'),
+    expect: {'name': 'NE302-A1B2C3', 'modelPrefix': 'NE302', 'macSuffix': 'A1B2C3'},
   ),
   NameVector(
     id: 'name-min-9',

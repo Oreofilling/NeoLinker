@@ -198,8 +198,8 @@ void main() {
   });
 
   test('vector family counts and IDs remain unique', () {
-    expect(kAdvertisingVectors.length, 9);
-    expect(kNameVectors.length, 6);
+    expect(kAdvertisingVectors.length, 10);
+    expect(kNameVectors.length, 7);
     expect(kMetaVectors.length, 3);
     expect(kFragmentVectors.length, 12);
     expect(kEnvelopeVectors.length, 32);
