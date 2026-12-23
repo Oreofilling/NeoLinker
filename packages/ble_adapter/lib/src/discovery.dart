@@ -25,10 +25,12 @@ const List<int> kCtProvServiceUuidLe = [
 ];
 
 /// Known model_code names; unknown models remain accepted with no mapped name.
+/// 0x04 is left unassigned (reserved) while NE302 firmware broadcasts 0x05.
 const Map<int, String> kModelCodeNames = {
   0x01: 'NE101',
   0x02: 'NE301',
   0x03: 'EK410',
+  0x05: 'NE302',
 };
 
 /// Allowed name characters: A-Z, 0-9, and hyphen; length 9 to 17 bytes.

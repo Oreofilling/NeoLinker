@@ -15,7 +15,7 @@ recommended requirements, and optional capabilities respectively.
 ## Client implementation status
 
 The current NeoLinker client implements BLE discovery/GATT provisioning for
-NE101, NE301, and EK410. The session library can also use softAP HTTP;
+NE101, NE301, NE302, and EK410. The session library can also use softAP HTTP;
 the desktop hotspot flow normally joins Wi-Fi and opens the device web
 console. NE503 LAN management uses CT-Disc discovery and its web console.
 
@@ -245,7 +245,9 @@ First-generation `model_code` values:
 | `0x01` | NE101 |
 | `0x02` | NE301 |
 | `0x03` | EK410 |
-| `0x04..0xFE` | reserved for future assignment |
+| `0x04` | reserved |
+| `0x05` | NE302 |
+| `0x06..0xFE` | reserved for future assignment |
 | `0xFF` | reserved |
 
 The Client MUST NOT hide or reject a device merely because it does not
@@ -966,6 +968,7 @@ operations (§7–§10), error codes (§12), and state machine (§14):
   |---|---|
   | NE101 | `192.168.1.1` |
   | NE301 | `192.168.10.10` |
+  | NE302 | `192.168.10.10` |
   | NE503 | `10.0.0.1` |
   | EK410 | `192.168.4.1` |
 
