@@ -426,6 +426,41 @@ void main() {
       );
     });
 
+    test('host is required only when MQTT is enabled', () {
+      const disabledEmpty = MqttSection(enable: false, host: '', port: 1883);
+      expect(
+        validateSection(disabledEmpty, declaredFields: declared),
+        isEmpty,
+      );
+      expect(
+        buildSectionPayload(disabledEmpty, declaredFields: declared),
+        {'enable': false, 'port': 1883},
+      );
+
+      const enabledEmpty = MqttSection(enable: true, host: '', port: 1883);
+      expect(
+        validateSection(enabledEmpty, declaredFields: declared),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'host' && p.code == FieldProblemCode.required,
+          ),
+        ),
+      );
+
+      // Nonempty host is still checked for byte length when disabled.
+      expect(
+        validateSection(
+          MqttSection(enable: false, host: 'a' * 129, port: 1883),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'host' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+    });
+
     test('validates port 1..65535, qos 0..2, and topics without wildcards', () {
       expect(
         validateSection(
@@ -517,6 +552,43 @@ void main() {
           predicate<FieldProblem>(
             (p) =>
                 p.field == 'header' && p.code == FieldProblemCode.invalidFormat,
+          ),
+        ),
+      );
+    });
+
+    test('URL is required only when webhook is enabled', () {
+      const disabledEmpty = WebhookSection(enable: false, url: '');
+      expect(
+        validateSection(disabledEmpty, declaredFields: declared),
+        isEmpty,
+      );
+      expect(
+        buildSectionPayload(disabledEmpty, declaredFields: declared),
+        {'enable': false},
+      );
+
+      expect(
+        validateSection(
+          const WebhookSection(enable: true, url: ''),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'url' && p.code == FieldProblemCode.required,
+          ),
+        ),
+      );
+
+      // Nonempty URL is still validated when disabled.
+      expect(
+        validateSection(
+          const WebhookSection(enable: false, url: 'not-a-url'),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'url' && p.code == FieldProblemCode.invalidFormat,
           ),
         ),
       );
