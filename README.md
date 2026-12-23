@@ -33,7 +33,7 @@
   <code>3</code> channels: Bluetooth, hotspot, LAN
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <code>5</code> steps, from connect to receipt<br>
-  <code>4</code> devices: NE101, NE301, NE503, EK410
+  <code>5</code> devices: NE101, NE301, NE302, NE503, EK410
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <code>0</code> cloud accounts. Configuration stays on this machine
 </p>
@@ -93,6 +93,7 @@ Real UI, sample device data. Over Bluetooth: connect, read capabilities, configu
 | ------ | :---: | :---: | :---: | ----- |
 | NE101  | ✅ | ✅ | — | Primary target |
 | NE301  | ✅ | ✅ | — | Wi-Fi, cellular, MQTT and webhook configuration |
+| NE302  | ✅ | ✅ | — | BLE `model_code` `0x05` and open softAP (`192.168.10.10`) |
 | NE503  | — | — | ✅ | LAN discovery + embedded management page |
 | EK410  | ✅ | ✅ | — | E-ink display endpoint (ESP32-C61, firmware 1.3.10+); its hotspot is WPA2-PSK protected and the app joins it itself |
 
@@ -113,7 +114,7 @@ Requirements: Windows 10/11 x64, the WebView2 Evergreen runtime (preinstalled
 on Windows 11 and most updated Windows 10), and a Bluetooth adapter for the
 BLE channel.
 
-The source version is `0.4.1`. Features described here reflect the current
+The source version is `0.4.2`. Features described here reflect the current
 checkout; tagged downloads may contain an earlier feature set. Consult
 the notes attached to the release you download.
 
