@@ -786,15 +786,26 @@ class _ConfigPageState extends State<ConfigPage> {
 
   /// Filled-field count for one module row. Bools count when on; ints never
   /// count alone (a default port is not content).
+  /// Counts declared fields whose current draft value carries meaningful
+  /// content beyond the section's untouched default (so opening DHCP Ethernet,
+  /// default Comm, or disabled MQTT with default port 1883 does not falsely
+  /// look edited, while prefilled non-default values and any changed field do).
   int _sectionFilledCount(String name) {
     final draft = controller.drafts[name];
     if (draft == null) return 0;
+    final baseline = defaultSectionFor(
+      name,
+      declaredNetworks: controller.declaredNetworks,
+    );
     var count = 0;
     for (final field in _declaredFields(name)) {
       final value = fieldValue(draft, field);
+      if (value == fieldValue(baseline, field)) continue;
       if (value is bool) {
         if (value) count++;
-      } else if (value is String && value.isNotEmpty) {
+      } else if (value is String) {
+        if (value.isNotEmpty) count++;
+      } else if (value != null) {
         count++;
       }
     }

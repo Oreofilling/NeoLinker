@@ -26,6 +26,7 @@ import 'package:desktop_app/services/mac_wlan.dart'
     show MacLocationStatus;
 import 'package:desktop_app/services/settings_store.dart';
 import 'package:desktop_app/services/wifi_settings_opener.dart';
+import 'package:desktop_app/shell/pages/connect_page.dart';
 import 'package:desktop_app/shell/widgets/scan_radar.dart';
 
 import 'provisioning_fakes.dart';
@@ -1723,6 +1724,151 @@ void main() {
 
     await tester.pump(const Duration(seconds: 21));
     expect(controller.phase, SessionPhase.scanEmpty);
+  });
+
+  testWidgets('cancelling with untouched default ethernet module exits directly',
+      (tester) async {
+    final source = FakeSource();
+    final device = FakeCtDevice(
+      model: 'NE301',
+      capsShape: 'ne301-firmware',
+      supportsConfigGet: false,
+    );
+    final controller = wiredController(source, device);
+    addTearDown(source.close);
+    addTearDown(device.close);
+    addTearDown(controller.dispose);
+
+    await pumpApp(tester, controller);
+    await settle(tester);
+    source.emit(sampleCandidate(modelHint: 'NE301'));
+    await settle(tester);
+    await tester.tap(find.text(_zh.scanSelect));
+    await settle(tester);
+
+    // Opening Ethernet with default ip_mode='dhcp' and no user edits must not
+    // falsely prompt for discarding unsaved changes.
+    await tester.tap(find.text(_zh.secEthernet));
+    await settle(tester);
+    expect(controller.phase, SessionPhase.editingConfig);
+
+    await tester.ensureVisible(find.text(_zh.btnCancelSession));
+    await tester.pump();
+    await tester.tap(find.text(_zh.btnCancelSession));
+    await settle(tester, 2);
+    expect(find.text(_zh.cfgCancelDialogTitle), findsNothing);
+    expect(controller.phase, SessionPhase.scanning);
+
+    await tester.pump(const Duration(seconds: 21));
+    expect(controller.phase, SessionPhase.scanEmpty);
+  });
+
+  group('connect timeline step mapping', () {
+    test('BLE stays on step 0 while pairing and advances on opening gatt', () {
+      expect(
+        connectTimelineIndex(
+          phase: SessionPhase.connecting,
+          connectSteps: const ['pairing'],
+          hasDeviceInfo: false,
+          viaAp: false,
+        ),
+        0,
+      );
+      expect(
+        connectTimelineIndex(
+          phase: SessionPhase.connecting,
+          connectSteps: const ['pairing', 'opening gatt', 'open: connected'],
+          hasDeviceInfo: false,
+          viaAp: false,
+        ),
+        1,
+      );
+      expect(
+        connectTimelineIndex(
+          phase: SessionPhase.readingCapabilities,
+          connectSteps: const ['pairing', 'opening gatt', 'reading device info'],
+          hasDeviceInfo: false,
+          viaAp: false,
+        ),
+        2,
+      );
+      expect(
+        connectTimelineIndex(
+          phase: SessionPhase.readingCapabilities,
+          connectSteps: const [
+            'pairing',
+            'opening gatt',
+            'reading device info',
+            'reading capabilities',
+          ],
+          hasDeviceInfo: true,
+          viaAp: false,
+        ),
+        3,
+      );
+    });
+
+    test('softAP stays on step 0 during wlan sub-steps and uses milestone stamps',
+        () {
+      final t0 = DateTime(2026, 12, 25, 11, 0, 0);
+      final steps = [
+        'joining wlan',
+        'requesting wlan connect',
+        'waiting association',
+        'waiting gateway',
+        'device link',
+        'reading device info',
+      ];
+      final times = [
+        for (var i = 0; i < steps.length; i++) t0.add(Duration(seconds: i)),
+      ];
+
+      expect(
+        connectTimelineIndex(
+          phase: SessionPhase.connecting,
+          connectSteps: steps.sublist(0, 4),
+          hasDeviceInfo: false,
+          viaAp: true,
+        ),
+        0,
+      );
+      expect(
+        connectTimelineIndex(
+          phase: SessionPhase.connecting,
+          connectSteps: steps.sublist(0, 5),
+          hasDeviceInfo: false,
+          viaAp: true,
+        ),
+        1,
+      );
+      expect(
+        connectTimelineStartTime(
+          stepIndex: 0,
+          connectSteps: steps,
+          connectStepTimes: times,
+          viaAp: true,
+        ),
+        times[0],
+      );
+      expect(
+        connectTimelineStartTime(
+          stepIndex: 1,
+          connectSteps: steps,
+          connectStepTimes: times,
+          viaAp: true,
+        ),
+        times[4],
+      );
+      expect(
+        connectTimelineStartTime(
+          stepIndex: 2,
+          connectSteps: steps,
+          connectStepTimes: times,
+          viaAp: true,
+        ),
+        times[5],
+      );
+    });
   });
 }
 

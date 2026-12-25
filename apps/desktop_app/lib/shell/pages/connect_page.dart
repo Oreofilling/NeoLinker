@@ -12,6 +12,59 @@ import '../widgets/web_console_dialog.dart';
 /// Connection timeline: pairing, GATT, device information, and capabilities. Completed
 /// steps are green, the current step pulses cyan, and pending steps are gray. Show
 /// elapsed time and actionable failures; NE101 can retry immediately after disconnect.
+/// Maps the session phase and raw diagnostic steps onto the four-step connect
+/// timeline:
+/// - 0: pairing (BLE) / joining wlan (softAP)
+/// - 1: opening gatt (BLE) / device link (softAP)
+/// - 2: reading device info
+/// - 3: reading capabilities
+int connectTimelineIndex({
+  required SessionPhase phase,
+  required List<String> connectSteps,
+  required bool hasDeviceInfo,
+  required bool viaAp,
+}) {
+  return switch (phase) {
+    SessionPhase.connecting => connectSteps.any(
+        (step) => viaAp
+            ? step == 'device link' || step == 'opening web console'
+            : step == 'opening gatt' || step.startsWith('open:'),
+      )
+        ? 1
+        : 0,
+    SessionPhase.readingCapabilities => hasDeviceInfo ? 3 : 2,
+    _ => 3,
+  };
+}
+
+/// Finds the wall-clock start timestamp for timeline milestone [stepIndex]
+/// (`0..3`) from raw [connectSteps] and parallel [connectStepTimes].
+DateTime? connectTimelineStartTime({
+  required int stepIndex,
+  required List<String> connectSteps,
+  required List<DateTime> connectStepTimes,
+  required bool viaAp,
+}) {
+  final limit = connectSteps.length < connectStepTimes.length
+      ? connectSteps.length
+      : connectStepTimes.length;
+  if (limit == 0) return null;
+  if (stepIndex == 0) return connectStepTimes[0];
+  for (var i = 0; i < limit; i++) {
+    final step = connectSteps[i];
+    final matches = switch (stepIndex) {
+      1 => viaAp
+          ? step == 'device link' || step == 'opening web console'
+          : step == 'opening gatt' || step.startsWith('open:'),
+      2 => step == 'reading device info',
+      3 => step == 'reading capabilities',
+      _ => false,
+    };
+    if (matches) return connectStepTimes[i];
+  }
+  return null;
+}
+
 class ConnectPage extends StatefulWidget {
   const ConnectPage({super.key, required this.controller});
 
@@ -148,13 +201,13 @@ class _ConnectPageState extends State<ConnectPage> {
       l.connectReadingInfo,
       l.connectReadingCaps,
     ];
-    // Map phases to steps: connecting covers the first two, readingCapabilities the
-    // last two.
-    final currentIndex = switch (phase) {
-      SessionPhase.connecting => controller.connectSteps.isEmpty ? 0 : 1,
-      SessionPhase.readingCapabilities => controller.deviceInfo == null ? 2 : 3,
-      _ => steps.length - 1,
-    };
+    // Map phases and raw step markers to the four timeline milestones.
+    final currentIndex = connectTimelineIndex(
+      phase: phase,
+      connectSteps: controller.connectSteps,
+      hasDeviceInfo: controller.deviceInfo != null,
+      viaAp: viaAp,
+    );
     final deviceLabel = _deviceLabel();
     return NLCard(
       child: Padding(
@@ -181,6 +234,7 @@ class _ConnectPageState extends State<ConnectPage> {
                 index,
                 currentIndex,
                 total: steps.length,
+                viaAp: viaAp,
               ),
             if (controller.connectSteps.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -380,11 +434,12 @@ class _ConnectPageState extends State<ConnectPage> {
     int index,
     int currentIndex, {
     required int total,
+    required bool viaAp,
   }) {
     final done = index < currentIndex;
     final current = index == currentIndex;
     final hasConnector = index < total - 1;
-    final duration = _stepDuration(index, currentIndex);
+    final duration = _stepDuration(index, currentIndex, viaAp: viaAp);
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -448,16 +503,28 @@ class _ConnectPageState extends State<ConnectPage> {
     );
   }
 
-  /// Elapsed for step [index]: stamped steps bracket the duration; the
-  /// running step counts up from its stamp to now (null = not started).
-  String? _stepDuration(int index, int currentIndex) {
-    final times = controller.connectStepTimes;
-    if (index >= times.length) return null;
-    if (index < currentIndex && index + 1 < times.length) {
-      return _formatElapsed(times[index + 1].difference(times[index]));
+  /// Elapsed for milestone [index]: stamped milestones bracket the duration;
+  /// the running milestone counts up from its start stamp to now.
+  String? _stepDuration(int index, int currentIndex, {required bool viaAp}) {
+    final started = connectTimelineStartTime(
+      stepIndex: index,
+      connectSteps: controller.connectSteps,
+      connectStepTimes: controller.connectStepTimes,
+      viaAp: viaAp,
+    );
+    if (started == null) return null;
+    if (index < currentIndex) {
+      final nextStarted = connectTimelineStartTime(
+        stepIndex: index + 1,
+        connectSteps: controller.connectSteps,
+        connectStepTimes: controller.connectStepTimes,
+        viaAp: viaAp,
+      );
+      if (nextStarted == null) return null;
+      return _formatElapsed(nextStarted.difference(started));
     }
     if (index == currentIndex) {
-      return _formatElapsed(DateTime.now().difference(times[index]));
+      return _formatElapsed(DateTime.now().difference(started));
     }
     return null;
   }
