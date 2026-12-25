@@ -222,6 +222,11 @@ final class CtDiscDiscoverySource
   /// announcements from any of its subnets.
   List<NicEndpoint> _attributionNics = const <NicEndpoint>[];
 
+  /// Latest sighting timestamp per MAC suffix attributed to a physical NIC,
+  /// used to keep virtual/VPN duplicate announcements from flapping `host`
+  /// while a physical path is live.
+  final Map<String, DateTime> _physicalSightingByMac = <String, DateTime>{};
+
   @override
   DiscoveryChannel get channel => DiscoveryChannel.ctDisc;
 
@@ -259,11 +264,24 @@ final class CtDiscDiscoverySource
           if (datagram == null) return;
           final observation = parseCtAnnounce(datagram.data);
           if (observation == null) return;
+          final attribution = _attributeDatagram(datagram);
+          final seen = (_now ?? DateTime.now)();
+          if (attribution.nicClass == NicClass.physical) {
+            _physicalSightingByMac[observation.macSuffix] = seen;
+          } else if (attribution.nicClass == NicClass.virtualOrVpn) {
+            final lastPhysical = _physicalSightingByMac[observation.macSuffix];
+            if (lastPhysical != null &&
+                seen.difference(lastPhysical) <= kCtDiscChannelTimeout) {
+              // Keep the physical subnet host stable while a physical sighting
+              // is still live; virtual/VPN takes over if the physical leg ages out.
+              return;
+            }
+          }
           _candidates.add(
             ctDiscCandidateFromObservation(
               observation,
-              interfaceName: _interfaceFor(datagram),
-              now: _now,
+              interfaceName: attribution.interfaceName,
+              now: () => seen,
             ),
           );
         },
@@ -310,6 +328,7 @@ final class CtDiscDiscoverySource
     _socket = null;
     joinedNics = const <NicEndpoint>[];
     _attributionNics = const <NicEndpoint>[];
+    _physicalSightingByMac.clear();
   }
 
   @override
@@ -397,16 +416,28 @@ final class CtDiscDiscoverySource
     );
   }
 
-  /// Best-effort NIC attribution: prefer the joined NIC whose /24
-  /// contains the datagram source, else the source address itself
-  /// (diagnostics only — the candidate id stays stable per interface).
-  String _interfaceFor(Datagram datagram) {
+  /// Best-effort NIC attribution: prefer a physical NIC whose /24 contains the
+  /// datagram source over a virtual/VPN NIC on the same subnet, else fall back
+  /// to the source address itself.
+  ({String interfaceName, NicClass? nicClass}) _attributeDatagram(
+    Datagram datagram,
+  ) {
+    NicEndpoint? virtualMatch;
     for (final nic in _attributionNics) {
       if (_sameSubnet(nic.address, datagram.address)) {
-        return nic.interfaceName;
+        if (nic.nicClass == NicClass.physical) {
+          return (interfaceName: nic.interfaceName, nicClass: nic.nicClass);
+        }
+        virtualMatch ??= nic;
       }
     }
-    return datagram.address.address;
+    if (virtualMatch != null) {
+      return (
+        interfaceName: virtualMatch.interfaceName,
+        nicClass: virtualMatch.nicClass,
+      );
+    }
+    return (interfaceName: datagram.address.address, nicClass: null);
   }
 
   static bool _sameSubnet(InternetAddress nic, InternetAddress source) {

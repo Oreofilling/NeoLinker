@@ -567,6 +567,77 @@ void main() {
     });
   });
 
+  test('virtual NIC duplicate does not flap host while physical sighting is live',
+      () async {
+    var clock = DateTime(2026, 12, 25, 11, 0, 0);
+    final fakeSocket = _ScriptedDatagramSocket();
+    final source = CtDiscDiscoverySource(
+      includeVirtualNics: true,
+      now: () => clock,
+      nicEnumerator: ({bool includeVirtual = false}) async => [
+        NicEndpoint(
+          interfaceName: 'eth0',
+          address: InternetAddress('192.168.1.10'),
+          nicClass: NicClass.physical,
+        ),
+        NicEndpoint(
+          interfaceName: 'wg0',
+          address: InternetAddress('10.8.0.2'),
+          nicClass: NicClass.virtualOrVpn,
+        ),
+      ],
+      socketFactory: (names) async => fakeSocket,
+      probeSender: (_, __) async {},
+    );
+    final received = <DiscoveryCandidate>[];
+    final sub = source.candidates.listen(received.add);
+    await source.start();
+
+    // 1) Physical sighting arrives first.
+    fakeSocket.deliver(
+      Datagram(
+        Uint8List.fromList(utf8.encode(_announce)),
+        InternetAddress('192.168.1.42'),
+        kCtDiscPort,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(received, hasLength(1));
+    expect(received.last.host, '192.168.1.42');
+    expect(received.last.candidateId, 'ctdisc:84C102@eth0');
+
+    // 2) Virtual/VPN duplicate 5s later (within 30s TTL) is suppressed.
+    clock = clock.add(const Duration(seconds: 5));
+    const vpnAnnounce = '{"type":"ct-announce","product":"NE301",'
+        '"mac":"aa:bb:cc:84:c1:02","ip":"10.8.0.42","port":80}';
+    fakeSocket.deliver(
+      Datagram(
+        Uint8List.fromList(utf8.encode(vpnAnnounce)),
+        InternetAddress('10.8.0.42'),
+        kCtDiscPort,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(received, hasLength(1));
+
+    // 3) Once the physical sighting ages past kCtDiscChannelTimeout, virtual takes over.
+    clock = clock.add(kCtDiscChannelTimeout + const Duration(seconds: 1));
+    fakeSocket.deliver(
+      Datagram(
+        Uint8List.fromList(utf8.encode(vpnAnnounce)),
+        InternetAddress('10.8.0.42'),
+        kCtDiscPort,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(received, hasLength(2));
+    expect(received.last.host, '10.8.0.42');
+    expect(received.last.candidateId, 'ctdisc:84C102@wg0');
+
+    await source.stop();
+    await sub.cancel();
+  });
+
   // The composite names a failed start by this channel, so the scan page
   // can tell the user which channel is not scanning.
   test('CT-Disc source declares the CT-Disc channel', () {
@@ -649,6 +720,40 @@ final class _ProbeSocket implements RawDatagramSocket {
   void setRawOption(RawSocketOption option) => options.add(option);
 
   // Declared (not inherited) so unforwarded interface members stay legal.
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Scripted socket that delivers synthetic Datagrams from distinct source IPs.
+final class _ScriptedDatagramSocket implements RawDatagramSocket {
+  final _events = StreamController<RawSocketEvent>.broadcast();
+  final _queue = <Datagram>[];
+
+  void deliver(Datagram datagram) {
+    _queue.add(datagram);
+    _events.add(RawSocketEvent.read);
+  }
+
+  @override
+  StreamSubscription<RawSocketEvent> listen(
+    void Function(RawSocketEvent)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) =>
+      _events.stream.listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      );
+
+  @override
+  Datagram? receive() => _queue.isEmpty ? null : _queue.removeAt(0);
+
+  @override
+  void close() => _events.close();
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
