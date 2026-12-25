@@ -53,14 +53,23 @@ final Map<String, int> _modelNameToCode = {
 
 /// Falls back to scan-response names when platforms omit Service Data. Extracts model
 /// and MAC suffix but marks payload fields unreliable. Invalid names return null.
-/// Unregistered model segments remain displayable with modelCode null.
-CtDiscoveredDevice? ctInfoFromName(String? name) {
+///
+/// When [requireKnownModel] is true (used for Service-Data-less scanner fallback),
+/// names whose model segment is not in [kModelCodeNames] return null so unrelated
+/// third-party BLE peripherals (for example `ESP32-A1B2C3`) are ignored. When false
+/// (used by [fillModelFromName] once CT-Prov Service Data has already authenticated
+/// the device), unregistered model segments remain displayable with modelCode null.
+CtDiscoveredDevice? ctInfoFromName(
+  String? name, {
+  bool requireKnownModel = false,
+}) {
   if (name == null) return null;
   final match = _ctNamePattern.firstMatch(name);
   if (match == null) return null;
   final model = match.group(1)!;
   final macSuffix = match.group(2)!;
   final modelCode = _modelNameToCode[model];
+  if (requireKnownModel && modelCode == null) return null;
   return CtDiscoveredDevice(
     formatVersion: 1,
     formatVersionSupported: true,

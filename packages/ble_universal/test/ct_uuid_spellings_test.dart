@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:ble_adapter/ble_adapter.dart';
 import 'package:ble_universal/src/universal_ct_channel.dart';
+import 'package:ble_universal/src/universal_ct_scanner.dart';
 import 'package:test/test.dart';
 import 'package:universal_ble/universal_ble.dart';
 
@@ -90,5 +93,49 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('scanner matches Windows GUID-swapped Service Data key', () {
+    final payload = Uint8List.fromList([0x01, 0x02, 0xAA, 0xBB, 0xCC, 0x02]);
+    final device = BleDevice(
+      deviceId: 'win-dev-1',
+      name: 'NE301-AABBCC',
+      serviceData: {serviceWin.toUpperCase(): payload},
+    );
+
+    expect(findCtServiceData(device.serviceData), equals(payload));
+    final parsed = parseScannedBleDevice(device);
+    expect(parsed, isNotNull);
+    expect(parsed!.payloadFieldsReliable, isTrue);
+    expect(parsed.modelCodeName, 'NE301');
+    expect(parsed.macSuffix, 'AABBCC');
+  });
+
+  test('scanner ignores third-party peripherals without CT-Prov Service Data', () {
+    final unrelated = BleDevice(
+      deviceId: 'other-1',
+      name: 'ESP32-A1B2C3',
+    );
+    expect(parseScannedBleDevice(unrelated), isNull);
+
+    // An unregistered CamThink model WITH valid CT-Prov Service Data still surfaces.
+    final payload = Uint8List.fromList([0x01, 0x3C, 0x11, 0x22, 0x33, 0x02]);
+    final futureModel = BleDevice(
+      deviceId: 'ct-future-1',
+      name: 'XY-112233',
+      serviceData: {serviceWin: payload},
+    );
+    final parsed = parseScannedBleDevice(futureModel);
+    expect(parsed, isNotNull);
+    expect(parsed!.modelCodeName, 'XY');
+    expect(parsed.payloadFieldsReliable, isTrue);
+  });
+
+  test('sanitizeBleMtu clamps invalid OS values to 23', () {
+    expect(sanitizeBleMtu(0), 23);
+    expect(sanitizeBleMtu(-1), 23);
+    expect(sanitizeBleMtu(22), 23);
+    expect(sanitizeBleMtu(23), 23);
+    expect(sanitizeBleMtu(247), 247);
   });
 }

@@ -277,6 +277,103 @@ void main() {
     expect(channel.writes, expectedFrames, reason: 'request frames match MTU 61 slicer output byte for byte');
     expect(channel.writes.first.length, 58, reason: 'first request frame is 5+53 bytes');
   });
+
+  test('start initializes the reassembler with already-negotiated channel MTU', () async {
+    final channel = FakeChannel().._mtu = 61;
+    final transport = CtProvGattTransport(channel)..start();
+    final future = transport.sendRequest(
+      const ProvRequest(
+        id: 2,
+        opName: 'communication.capabilities.get',
+        data: {},
+      ),
+    );
+    // Without re-emitting mtuChanges, D2C frames sliced at MTU 61 must reassemble.
+    channel.respond(
+      framesOf(jsonOf('env-resp-capabilities-ne301'), mtu: 61, messageId: 30),
+    );
+    final resp = await future;
+    expect(resp.id, 2);
+    expect(resp.ok, isTrue);
+  });
+
+  test('concurrent sendRequest calls serialize C2D writes without interleaving', () async {
+    final channel = FakeChannel();
+    final writeGates = <Completer<void>>[];
+    channel.onWrite = (_) {
+      final gate = Completer<void>();
+      writeGates.add(gate);
+      return gate.future;
+    };
+
+    final transport = CtProvGattTransport(channel)..start();
+    final first = transport.sendRequest(deviceInfoRequest());
+    final second = transport.sendRequest(
+      const ProvRequest(
+        id: 2,
+        opName: 'communication.capabilities.get',
+        data: {},
+      ),
+    );
+
+    // Release every gated write one by one so concurrent callers overlap.
+    while (writeGates.length < 7) {
+      await Future<void>.delayed(Duration.zero);
+      for (final gate in List<Completer<void>>.of(writeGates)) {
+        if (!gate.isCompleted) gate.complete();
+      }
+    }
+    await Future<void>.delayed(Duration.zero);
+
+    final expectedFirst = slicePacket(
+      mtu: 23,
+      kind: ProvPacketKind.request,
+      messageId: 0,
+      jsonText: encodeRequest(id: 1, op: 'device.info.get', data: {}),
+    );
+    final expectedSecond = slicePacket(
+      mtu: 23,
+      kind: ProvPacketKind.request,
+      messageId: 1,
+      jsonText: encodeRequest(
+        id: 2,
+        op: 'communication.capabilities.get',
+        data: {},
+      ),
+    );
+    expect(channel.writes, [...expectedFirst, ...expectedSecond]);
+
+    channel.respond(
+      framesOf(jsonOf('env-resp-device-info-ne101'), messageId: 31),
+    );
+    channel.respond(
+      framesOf(jsonOf('env-resp-capabilities-ne301'), messageId: 32),
+    );
+    expect((await first).id, 1);
+    expect((await second).id, 2);
+  });
+
+  test('timeout applies to stalled C2D writes as well as response wait', () async {
+    final channel = FakeChannel();
+    channel.onWrite = (_) => Completer<void>().future;
+    final transport = CtProvGattTransport(channel)..start();
+
+    await expectLater(
+      transport.sendRequest(
+        deviceInfoRequest(),
+        timeout: const Duration(milliseconds: 20),
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+
+    // Pending ID must be cleared even when the write stalled.
+    channel.onWrite = null;
+    final retry = transport.sendRequest(deviceInfoRequest());
+    channel.respond(
+      framesOf(jsonOf('env-resp-device-info-ne101'), messageId: 33),
+    );
+    expect((await retry).id, 1);
+  });
 }
 
 /// In-memory channel recording C2D writes; respond() injects d2cFrames.
@@ -285,6 +382,7 @@ class FakeChannel implements CtGattChannel {
   final _d2c = StreamController<List<int>>.broadcast();
   final _mtuChanges = StreamController<int>.broadcast();
   Object? writeError;
+  Future<void> Function(List<int> frame)? onWrite;
 
   int _mtu = 23;
   @override
@@ -300,6 +398,10 @@ class FakeChannel implements CtGattChannel {
   Future<void> writeC2d(List<int> frame) async {
     final error = writeError;
     if (error != null) throw error;
+    final hook = onWrite;
+    if (hook != null) {
+      await hook(frame);
+    }
     writes.add(List<int>.of(frame));
   }
 

@@ -96,6 +96,17 @@ void main() {
       expect(info.displayName, 'XY-112233');
     });
 
+    test('requireKnownModel rejects unrelated peripherals while keeping CamThink models', () {
+      expect(ctInfoFromName('ESP32-A1B2C3', requireKnownModel: true), isNull);
+      expect(ctInfoFromName('JBL-ABCDEF', requireKnownModel: true), isNull);
+      expect(ctInfoFromName('XY-112233', requireKnownModel: true), isNull);
+
+      final ne302 = ctInfoFromName('NE302-112233', requireKnownModel: true);
+      expect(ne302, isNotNull);
+      expect(ne302!.modelCode, 0x05);
+      expect(ne302.modelCodeName, 'NE302');
+    });
+
     test('rejects non-conforming names', () {
       expect(ctInfoFromName(null), isNull);
       expect(ctInfoFromName(''), isNull);

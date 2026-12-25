@@ -8,6 +8,48 @@ import 'package:ble_adapter/ble_adapter.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import 'ct_adv_source.dart';
+import 'universal_ct_channel.dart';
+
+final Set<String> _ctProvServiceUuidSpellings = ctUuidSpellings(
+  kCtProvServiceUuid,
+);
+
+/// Extracts the CT-Prov Service Data payload from a platform [serviceData] map,
+/// accepting both canonical and Windows GUID-swapped UUID spellings.
+Uint8List? findCtServiceData(Map<String, Uint8List> serviceData) {
+  if (serviceData.isEmpty) return null;
+  for (final entry in serviceData.entries) {
+    if (_ctProvServiceUuidSpellings.contains(entry.key.toLowerCase())) {
+      return entry.value;
+    }
+  }
+  return null;
+}
+
+/// Parses a single [BleDevice] advertisement into a [CtDiscoveredDevice], using
+/// CT-Prov Service Data when available and falling back to known-model local
+/// names when the platform omits 128-bit Service Data.
+CtDiscoveredDevice? parseScannedBleDevice(BleDevice device) {
+  final value = findCtServiceData(device.serviceData);
+  CtDiscoveredDevice? info;
+  if (value != null) {
+    final advData = buildAdvertisingData(value);
+    if (advData != null) {
+      info = parseAdvertisingData(advData);
+      if (info != null) {
+        final merged = applyScanResponse(info, buildScanResponse(device.name));
+        // Use a valid name to complete an unregistered display model; payload fields
+        // still come from Service Data.
+        info = fillModelFromName(merged, device.name);
+      }
+    }
+  }
+  // Fall back to the scan-response name only for known CamThink models when
+  // Service Data is absent or invalid. Windows can omit 128-bit Service Data,
+  // but accepting arbitrary MODEL-HEX6 names would surface unrelated peripherals.
+  info ??= ctInfoFromName(device.name, requireKnownModel: true);
+  return info;
+}
 
 /// Scan record combining protocol fields, platform device handle, and RSSI.
 final class CtScanRecord {
@@ -43,12 +85,17 @@ final class UniversalCtScanner {
   Future<void> start() async {
     if (_scanning) return;
     _scanning = true;
+    _latestById.clear();
     _scanSub = UniversalBle.scanStream.listen(_onDevice);
     try {
       // Do not use native ScanFilter: Windows does not match 128-bit Service Data and
       // would drop targets. Filter in _onDevice instead. Native filtering on other
       // platforms can be added separately.
       await UniversalBle.startScan();
+      if (!_scanning) {
+        // stop() ran while startScan() was in flight; ensure the OS scan stops.
+        await UniversalBle.stopScan();
+      }
     } catch (_) {
       // On startup failure, cancel subscriptions and rethrow without a half-open state.
       await _scanSub?.cancel();
@@ -73,23 +120,7 @@ final class UniversalCtScanner {
   }
 
   void _onDevice(BleDevice device) {
-    final value = _serviceDataValue(device);
-    CtDiscoveredDevice? info;
-    if (value != null) {
-      final advData = buildAdvertisingData(value);
-      if (advData != null) {
-        info = parseAdvertisingData(advData);
-        if (info != null) {
-          final merged = applyScanResponse(info, buildScanResponse(device.name));
-          // Use a valid name to complete an unregistered display model; payload fields
-          // still come from Service Data.
-          info = fillModelFromName(merged, device.name);
-        }
-      }
-    }
-    // Fall back to the scan-response name when Service Data is absent or invalid.
-    // Windows can omit 128-bit Service Data while names still carry identity.
-    info ??= ctInfoFromName(device.name);
+    final info = parseScannedBleDevice(device);
     if (info == null) return;
     final record = CtScanRecord(
       deviceId: device.deviceId,
@@ -98,15 +129,5 @@ final class UniversalCtScanner {
     );
     _latestById[device.deviceId] = record;
     _controller.add(record);
-  }
-
-  /// universal_ble normalizes UUID keys to lowercase; also accept the other case
-  /// spellings to avoid platform differences losing the service.
-  Uint8List? _serviceDataValue(BleDevice device) {
-    final serviceData = device.serviceData;
-    if (serviceData.isEmpty) return null;
-    return serviceData[kCtProvServiceUuid.toLowerCase()] ??
-        serviceData[kCtProvServiceUuid] ??
-        serviceData[kCtProvServiceUuid.toUpperCase()];
   }
 }
