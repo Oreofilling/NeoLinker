@@ -6,14 +6,17 @@ library;
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:discovery_domain/discovery_domain.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neolinker_ui/neolinker_ui.dart';
+import 'package:provisioning_session/provisioning_session.dart';
 
 import 'package:desktop_app/l10n/app_localizations.dart';
 import 'package:desktop_app/provisioning/device_qr_uri.dart';
 import 'package:desktop_app/provisioning/provisioning_controller.dart';
 import 'package:desktop_app/shell/pages/qr_guide_page.dart';
+import 'package:desktop_app/shell/pages/scan_page.dart';
 import 'package:desktop_app/shell/widgets/qr_camera_scanner.dart';
 import 'package:desktop_app/shell/widgets/qr_live_scanner.dart';
 
@@ -351,6 +354,141 @@ void main() {
     await tester.tap(find.text('live'));
     await _settle(tester);
     expect(controller.qrFocusSuffix, 'A1B2C3');
+    controller.dispose();
+  });
+
+  test('emitCaptureBarcodes forwards every barcode in a multi-code frame', () {
+    final received = <String>[];
+    emitCaptureBarcodes(
+      [null, '', 'https://example.com/packaging', _kValidUri],
+      received.add,
+    );
+    expect(received, ['https://example.com/packaging', _kValidUri]);
+  });
+
+  testWidgets('QrGuidePage does not spin-loop when discovery source fails to start',
+      (tester) async {
+    final source = FakeSource()..startError = StateError('adapter down');
+    final controller = _wiredController(source);
+    addTearDown(source.close);
+
+    await _pumpGuide(
+      tester,
+      controller,
+      source: FakeQrSource(openError: QrNoCameraException()),
+    );
+    await _settle(tester, 20);
+
+    expect(controller.phase, SessionPhase.scanEmpty);
+    expect(controller.lastProblem?.reason, 'source_start_failed');
+    // Must not re-arm endlessly on source_start_failed.
+    expect(source.startCount, 1);
+
+    controller.dispose();
+  });
+
+  testWidgets(
+      'QrGuidePage exits to scan page for non-BLE matches instead of failing',
+      (tester) async {
+    final source = FakeSource();
+    final controller = _wiredController(source);
+    var exited = false;
+    final qrSource = FakeQrSource.withFrames(['shot1.png']);
+    addTearDown(source.close);
+
+    tester.platformDispatcher.localesTestValue = const [Locale('zh')];
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        theme: nlTheme(Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: QrGuidePage(
+            controller: controller,
+            onExit: () => exited = true,
+            qrFrameSource: qrSource,
+            qrDecoder: (_) async => _kValidUri,
+          ),
+        ),
+      ),
+    );
+    unawaited(controller.runSelfCheck());
+    await _settle(tester);
+
+    await tester.tap(find.text(_zh.qrNext));
+    await _settle(tester);
+
+    // Emit a CT-Disc-only device (e.g. NE503) matching the scanned QR suffix.
+    source.emit(
+      DiscoveryCandidate(
+        candidateId: 'ctdisc:A1B2C3@eth0',
+        macSuffix: 'A1B2C3',
+        modelHint: 'NE503',
+        host: '192.168.1.50',
+        channels: const {DiscoveryChannel.ctDisc},
+        provisionable: true,
+        busy: false,
+        lastSeen: DateTime.now(),
+      ),
+    );
+    await _settle(tester);
+
+    await tester.tap(find.text(_zh.qrConnect));
+    await _settle(tester);
+
+    expect(exited, isTrue);
+    expect(controller.phase, SessionPhase.resultsAvailable);
+    expect(controller.qrFocusSuffix, 'A1B2C3');
+
+    controller.dispose();
+  });
+
+  testWidgets('ScanPage jumps to qrFocusSuffix once and allows paging afterwards',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final source = FakeSource();
+    final controller = _wiredController(source);
+    addTearDown(source.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        theme: nlTheme(Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: ScanPage(controller: controller)),
+      ),
+    );
+    unawaited(controller.runSelfCheck());
+    await _settle(tester);
+
+    // Emit 10 devices (page size is 8 -> 2 pages).
+    for (var i = 0; i < 10; i++) {
+      final suffix = i.toRadixString(16).toUpperCase().padLeft(6, '0');
+      source.emit(
+        sampleCandidate(candidateId: 'dev-$i', macSuffix: suffix),
+      );
+    }
+    await _settle(tester);
+    expect(find.text(_zh.scanPageInfo(1, 2)), findsOneWidget);
+
+    // Focusing device #9 jumps once to page 2.
+    controller.focusQrCandidate('000009');
+    await _settle(tester);
+    expect(find.text(_zh.scanPageInfo(2, 2)), findsOneWidget);
+
+    // Clicking Prev moves back to page 1 even though qrFocusSuffix stays set.
+    final prev = find.text(_zh.scanPrevPage);
+    await tester.ensureVisible(prev);
+    await tester.tap(prev);
+    await _settle(tester);
+    expect(find.text(_zh.scanPageInfo(1, 2)), findsOneWidget);
+
     controller.dispose();
   });
 }

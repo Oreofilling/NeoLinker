@@ -85,6 +85,8 @@ class _ScanPageState extends State<ScanPage> {
   String? _modelFilter;
   DiscoveryChannel? _channelFilter;
   int _page = 0;
+  String? _appliedQrFocus;
+  bool _rowActionBusy = false;
   static const int _pageSize = 8;
 
   ProvisioningController get controller => widget.controller;
@@ -128,21 +130,27 @@ class _ScanPageState extends State<ScanPage> {
   /// in the browser (web mode, works on vendor firmware too) or the
   /// in-app CT-Prov flow.
   Future<void> _confirmApJoin(DiscoveryCandidate device) async {
-    final ssid =
-        device.apSsid ??
-        apSsidFromCandidateId(device.candidateId) ??
-        device.candidateId;
-    final current = await controller.currentWifiSsid();
-    if (!mounted) return;
-    final choice = await showDialog<_ApJoinChoice>(
-      context: context,
-      builder: (dialogContext) => _apJoinDialog(dialogContext, ssid, current),
-    );
-    if (!mounted || choice == null || choice == _ApJoinChoice.cancel) return;
-    await controller.selectCandidate(
-      device,
-      viaWeb: choice == _ApJoinChoice.web,
-    );
+    if (_rowActionBusy) return;
+    _rowActionBusy = true;
+    try {
+      final ssid =
+          device.apSsid ??
+          apSsidFromCandidateId(device.candidateId) ??
+          device.candidateId;
+      final current = await controller.currentWifiSsid();
+      if (!mounted) return;
+      final choice = await showDialog<_ApJoinChoice>(
+        context: context,
+        builder: (dialogContext) => _apJoinDialog(dialogContext, ssid, current),
+      );
+      if (!mounted || choice == null || choice == _ApJoinChoice.cancel) return;
+      await controller.selectCandidate(
+        device,
+        viaWeb: choice == _ApJoinChoice.web,
+      );
+    } finally {
+      _rowActionBusy = false;
+    }
   }
 
   /// LAN console for CT-Disc rows that carry a beacon address (NE503):
@@ -161,12 +169,22 @@ class _ScanPageState extends State<ScanPage> {
     AppLocalizations l,
     DiscoveryCandidate device,
   ) async {
+    if (_rowActionBusy) return;
     final host = device.host;
     if (host == null || host.isEmpty) return;
     final url = Uri.tryParse('https://$host/');
     if (url == null || !isSafeDeviceWebUrl(url)) return;
-    final probe = widget.hostProbe ?? probeHostPort;
-    final reachable = await probe(host, 443);
+    _rowActionBusy = true;
+    final bool reachable;
+    try {
+      final probe = widget.hostProbe ?? probeHostPort;
+      reachable = await probe(host, 443);
+    } finally {
+      // Release once the pre-dialog probe settles: the modal dialog barrier
+      // prevents background row clicks, while the unreachable panel's retry
+      // button can immediately re-enter _openLanConsole after popping.
+      _rowActionBusy = false;
+    }
     if (!mounted) return;
     await WebConsoleDialog.show(
       context,
@@ -757,15 +775,21 @@ class _ScanPageState extends State<ScanPage> {
     final totalPages = filtered.isEmpty
         ? 1
         : (filtered.length / _pageSize).ceil();
-    final focusedIndex = controller.qrFocusSuffix == null
-        ? -1
-        : filtered.indexWhere(
-            (device) => device.macSuffix == controller.qrFocusSuffix,
-          );
-    final page = (focusedIndex >= 0 ? focusedIndex ~/ _pageSize : _page).clamp(
-      0,
-      totalPages - 1,
-    );
+    final qrFocus = controller.qrFocusSuffix;
+    if (qrFocus == null) {
+      _appliedQrFocus = null;
+    } else if (qrFocus != _appliedQrFocus) {
+      final focusedIndex = filtered.indexWhere(
+        (device) => device.macSuffix == qrFocus,
+      );
+      if (focusedIndex >= 0) {
+        // Jump to the focused row's page once when focus lands so subsequent
+        // Next/Prev clicks remain free to browse other pages.
+        _appliedQrFocus = qrFocus;
+        _page = focusedIndex ~/ _pageSize;
+      }
+    }
+    final page = _page.clamp(0, totalPages - 1);
     final visible = filtered.skip(page * _pageSize).take(_pageSize).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
