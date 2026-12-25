@@ -15,6 +15,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 // ImageFormat also exists in package:camera (CameraImage formats); hidden
@@ -67,18 +68,12 @@ typedef QrImagePicker = Future<String?> Function();
 /// keep the native call in the millisecond range.
 const int _kDecodeMaxSide = 1600;
 
-/// Production decoder: zxing-cpp over an image file, QR-only.
-///
-/// The image is decoded and normalized here rather than through the
-/// package's readBarcodeImagePathString: that path hands getBytes(rgb) to
-/// the native reader without checking the buffer length, and for packed
-/// source formats (1-bit QR label scans) the buffer is a fraction of
-/// width*height*3 — the native side then reads past the allocation (seen
-/// as a hung decode). Converting to 8-bit RGB first guarantees the buffer
-/// size the native side expects.
-Future<String?> zxingQrDecoder(String imagePath) async {
+/// Runs file read, 8-bit RGB normalization, downscaling, and FFI zxing-cpp QR
+/// decode synchronously inside a background isolate so large photos or camera
+/// frames never block the Flutter UI thread.
+String? _decodeQrImageSync(String imagePath) {
   try {
-    final bytes = await File(imagePath).readAsBytes();
+    final bytes = File(imagePath).readAsBytesSync();
     var image = imglib.decodeImage(bytes);
     if (image == null) return null;
     image = image.convert(format: imglib.Format.uint8, numChannels: 3);
@@ -99,6 +94,24 @@ Future<String?> zxingQrDecoder(String imagePath) async {
     return result.isValid ? result.text : null;
   } catch (_) {
     // Native-lib hiccup on one frame is not fatal — same as an empty frame.
+    return null;
+  }
+}
+
+/// Production decoder: zxing-cpp over an image file, QR-only, offloaded to a
+/// worker isolate.
+///
+/// The image is decoded and normalized here rather than through the
+/// package's readBarcodeImagePathString: that path hands getBytes(rgb) to
+/// the native reader without checking the buffer length, and for packed
+/// source formats (1-bit QR label scans) the buffer is a fraction of
+/// width*height*3 — the native side then reads past the allocation (seen
+/// as a hung decode). Converting to 8-bit RGB first guarantees the buffer
+/// size the native side expects.
+Future<String?> zxingQrDecoder(String imagePath) async {
+  try {
+    return await Isolate.run(() => _decodeQrImageSync(imagePath));
+  } catch (_) {
     return null;
   }
 }
