@@ -144,7 +144,11 @@ final class FakeCtDevice implements CtGattChannel {
     this.supportsConfigGet = true,
     this.power = const ['battery'],
     this.storedConfig = const {},
+    this.configGetGate,
   });
+
+  /// When set, config.get delays its response until this completer completes.
+  final Completer<void>? configGetGate;
 
   @override
   final int mtu;
@@ -474,9 +478,18 @@ final class FakeCtDevice implements CtGattChannel {
       messageId: _serverMessageId++,
       jsonText: responseJson,
     );
-    for (final frame in frames) {
-      _d2c.add(frame);
+    void emitFrames() {
+      if (_d2c.isClosed) return;
+      for (final frame in frames) {
+        _d2c.add(frame);
+      }
     }
+
+    if (envelope.opName == 'config.get' && configGetGate != null) {
+      unawaited(configGetGate!.future.then((_) => emitFrames()));
+      return;
+    }
+    emitFrames();
   }
 
   Future<void> close() => _d2c.close();

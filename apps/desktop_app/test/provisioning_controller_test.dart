@@ -2040,4 +2040,58 @@ void main() {
       expect(probes, 2);
     });
   });
+
+  group('P1 async hygiene', () {
+    test('late config.get prefill preserves operator-edited fields', () async {
+      final gate = Completer<void>();
+      final source = FakeSource();
+      final device = FakeCtDevice(
+        storedConfig: const {
+          'mqtt': {'enable': true, 'host': 'stale.example.com', 'port': 8883},
+        },
+        configGetGate: gate,
+      );
+      final controller = await connectedToCaps(source, device);
+
+      await controller.beginEditing({'mqtt'});
+      // Operator edits host before config.get returns.
+      controller.updateDraft(
+        const MqttSection(enable: false, host: 'typed.example.com', port: 1883),
+      );
+      expect(controller.prefillDone, isFalse);
+
+      // Now config.get arrives: host stays what the user typed, while
+      // untouched fields (enable, port) still prefill from the device.
+      gate.complete();
+      await until(() => controller.prefillDone, 'prefill did not complete');
+
+      final mqtt = controller.drafts['mqtt'] as MqttSection;
+      expect(mqtt.host, 'typed.example.com');
+      expect(mqtt.enable, isTrue);
+      expect(mqtt.port, 8883);
+    });
+
+    test('dispose stops active discovery sources cleanly', () async {
+      final source = FakeSource();
+      addTearDown(source.close);
+      final controller = ProvisioningController(
+        environmentProbe: readyProbe(),
+        discoverySource: source,
+        establishPairing: (_) async {},
+        connectChannel: (_, __) async => FakeCtDevice(),
+        selfCheckHold: Duration.zero,
+      );
+      await controller.runSelfCheck();
+      await until(
+        () => controller.phase == SessionPhase.scanning && source.startCount > 0,
+        'did not enter scanning',
+      );
+      final stopsBefore = source.stopCount;
+
+      controller.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(source.stopCount, greaterThan(stopsBefore));
+    });
+  });
 }
