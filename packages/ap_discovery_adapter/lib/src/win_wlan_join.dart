@@ -133,6 +133,7 @@ String wpa2PskNetworkProfileXml(String ssid, String password) {
       '<useOneX>false</useOneX>'
       '</authEncryption>'
       '<sharedKey><keyType>passPhrase</keyType>'
+      '<protected>false</protected>'
       '<keyMaterial>$escapedKey</keyMaterial></sharedKey>'
       '</security></MSM>'
       '</WLANProfile>';

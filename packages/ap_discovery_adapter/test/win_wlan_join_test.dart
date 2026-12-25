@@ -62,9 +62,12 @@ void main() {
       expect(xml, contains('<encryption>AES</encryption>'));
       expect(
         xml,
-        contains('<keyMaterial>12345678</keyMaterial>'),
+        contains(
+          '<sharedKey><keyType>passPhrase</keyType>'
+          '<protected>false</protected>'
+          '<keyMaterial>12345678</keyMaterial></sharedKey>',
+        ),
       );
-      expect(xml, contains('<keyType>passPhrase</keyType>'));
     });
 
     test('escapes metacharacters in both SSID and passphrase', () {
