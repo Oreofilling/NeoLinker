@@ -25,6 +25,34 @@ using winrt::Windows::Devices::Enumeration::DevicePairingProtectionLevel;
 using winrt::Windows::Devices::Enumeration::DevicePairingResultStatus;
 
 constexpr char kPairingChannel[] = "neolinker/windows_pairing";
+constexpr UINT kPairReplyMessage = WM_APP + 1;
+
+struct ScopedBluetoothDeviceClose {
+  BluetoothLEDevice& device;
+  ~ScopedBluetoothDeviceClose() {
+    if (!device) return;
+    try {
+      device.Close();
+    } catch (...) {
+    }
+    device = nullptr;
+  }
+};
+
+void PostPairingReply(
+    const std::shared_ptr<FlutterWindow::PairingDispatchState>& dispatch,
+    FlutterWindow::PairingReply reply) {
+  HWND hwnd = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(dispatch->mutex);
+    if (!dispatch->alive || dispatch->hwnd == nullptr) {
+      return;
+    }
+    dispatch->pending_replies.push_back(std::move(reply));
+    hwnd = dispatch->hwnd;
+  }
+  ::PostMessage(hwnd, kPairReplyMessage, 0, 0);
+}
 
 std::string DiagnosticLogPath() {
   char temporary_directory[MAX_PATH + 1] = {};
@@ -115,82 +143,101 @@ std::string PairingStatusName(DevicePairingResultStatus status) {
 winrt::fire_and_forget PairBluetoothDevice(
     std::string device_id,
     std::unique_ptr<PairingMethodResult> method_result,
-    std::shared_ptr<std::atomic<bool>> alive) {
-  auto reply_success = [&](EncodableValue value) {
-    if (alive->load(std::memory_order_acquire)) {
-      method_result->Success(std::move(value));
-    }
+    std::shared_ptr<FlutterWindow::PairingDispatchState> dispatch) {
+  auto is_alive = [&]() {
+    std::lock_guard<std::mutex> lock(dispatch->mutex);
+    return dispatch->alive;
   };
-  auto reply_error = [&](const std::string& code, const std::string& message,
-                         const EncodableValue& details = EncodableValue()) {
-    if (alive->load(std::memory_order_acquire)) {
-      if (details.IsNull()) {
-        method_result->Error(code, message);
-      } else {
-        method_result->Error(code, message, details);
-      }
-    }
+
+  FlutterWindow::PairingReply reply;
+  reply.result = std::move(method_result);
+
+  auto set_success = [&](EncodableValue value) {
+    reply.is_error = false;
+    reply.value = std::move(value);
   };
+  auto set_error = [&](const std::string& code, const std::string& message,
+                       EncodableValue details = EncodableValue()) {
+    reply.is_error = true;
+    reply.error_code = code;
+    reply.error_message = message;
+    reply.error_details = std::move(details);
+  };
+
+  bool should_post = false;
   try {
     const auto address = ParseBluetoothAddress(device_id);
     if (!address.has_value()) {
-      reply_error("invalid-address",
-                  "Expected a 48-bit Bluetooth address: " + device_id);
-      co_return;
-    }
-
-    const BluetoothLEDevice device =
-        co_await BluetoothLEDevice::FromBluetoothAddressAsync(*address);
-    if (!alive->load(std::memory_order_acquire)) {
-      co_return;
-    }
-    if (!device) {
-      reply_error("device-not-found",
+      set_error("invalid-address",
+                "Expected a 48-bit Bluetooth address: " + device_id);
+      should_post = true;
+    } else {
+      BluetoothLEDevice device =
+          co_await BluetoothLEDevice::FromBluetoothAddressAsync(*address);
+      // Close the WinRT device handle before posting the reply so Dart's
+      // immediate GATT open does not contend with this pairing object.
+      ScopedBluetoothDeviceClose close_guard{device};
+      if (!is_alive()) {
+        co_return;
+      }
+      if (!device) {
+        set_error("device-not-found",
                   "Windows could not resolve the Bluetooth device");
-      co_return;
-    }
-
-    const auto pairing = device.DeviceInformation().Pairing();
-    if (pairing.IsPaired()) {
-      reply_success(EncodableValue("AlreadyPaired"));
-      co_return;
-    }
-    if (!pairing.CanPair()) {
-      reply_error("not-pairable",
-                  "Windows reports that the device cannot be paired");
-      co_return;
-    }
-
-    // Generic PairAsync on Windows 10 may request EncryptionAndAuthentication, which
-    // Just Works devices with no I/O cannot satisfy. Request the CT-Prov pairing kind
-    // and Encryption protection explicitly, and accept ConfirmOnly events.
-    const auto custom_pairing = pairing.Custom();
-    const auto pairing_requested_revoker = custom_pairing.PairingRequested(
-        winrt::auto_revoke,
-        [](const auto&, const auto& event_args) { event_args.Accept(); });
-    const auto result = co_await custom_pairing.PairAsync(
-        DevicePairingKinds::ConfirmOnly,
-        DevicePairingProtectionLevel::Encryption);
-    if (!alive->load(std::memory_order_acquire)) {
-      co_return;
-    }
-    const auto status = result.Status();
-    const auto status_name = PairingStatusName(status);
-    if (status == DevicePairingResultStatus::Paired ||
-        status == DevicePairingResultStatus::AlreadyPaired) {
-      reply_success(EncodableValue("CustomPairAsync/" + status_name));
-      co_return;
-    }
-
-    reply_error("pair-failed",
+        should_post = true;
+      } else {
+        const auto pairing = device.DeviceInformation().Pairing();
+        if (pairing.IsPaired()) {
+          set_success(EncodableValue("AlreadyPaired"));
+          should_post = true;
+        } else if (!pairing.CanPair()) {
+          set_error("not-pairable",
+                    "Windows reports that the device cannot be paired");
+          should_post = true;
+        } else {
+          // Generic PairAsync on Windows 10 may request
+          // EncryptionAndAuthentication, which Just Works devices with no I/O
+          // cannot satisfy. Request the CT-Prov pairing kind and Encryption
+          // protection explicitly, and accept ConfirmOnly events.
+          const auto custom_pairing = pairing.Custom();
+          const auto pairing_requested_revoker =
+              custom_pairing.PairingRequested(
+                  winrt::auto_revoke,
+                  [](const auto&, const auto& event_args) {
+                    event_args.Accept();
+                  });
+          const auto result = co_await custom_pairing.PairAsync(
+              DevicePairingKinds::ConfirmOnly,
+              DevicePairingProtectionLevel::Encryption);
+          if (!is_alive()) {
+            co_return;
+          }
+          const auto status = result.Status();
+          const auto status_name = PairingStatusName(status);
+          if (status == DevicePairingResultStatus::Paired ||
+              status == DevicePairingResultStatus::AlreadyPaired) {
+            set_success(EncodableValue("CustomPairAsync/" + status_name));
+          } else {
+            set_error(
+                "pair-failed",
                 "Windows CustomPairAsync(ConfirmOnly, Encryption) status: " +
                     status_name,
                 EncodableValue(static_cast<int32_t>(status)));
+          }
+          should_post = true;
+        }
+      }
+    }
   } catch (const winrt::hresult_error& error) {
-    reply_error("pair-exception", winrt::to_string(error.message()),
-                EncodableValue(static_cast<int64_t>(error.code().value)));
+    set_error("pair-exception", winrt::to_string(error.message()),
+              EncodableValue(static_cast<int64_t>(error.code().value)));
+    should_post = true;
   } catch (const std::exception& error) {
-    reply_error("pair-exception", error.what());
+    set_error("pair-exception", error.what());
+    should_post = true;
+  }
+
+  if (should_post) {
+    PostPairingReply(dispatch, std::move(reply));
   }
 }
 
@@ -225,11 +272,16 @@ bool FlutterWindow::OnCreate() {
       std::make_unique<flutter::MethodChannel<EncodableValue>>(
           flutter_controller_->engine()->messenger(), kPairingChannel,
           &flutter::StandardMethodCodec::GetInstance());
-  alive_->store(true, std::memory_order_release);
-  auto alive = alive_;
+  {
+    std::lock_guard<std::mutex> lock(pairing_dispatch_->mutex);
+    pairing_dispatch_->hwnd = GetHandle();
+    pairing_dispatch_->alive = true;
+    pairing_dispatch_->pending_replies.clear();
+  }
+  auto dispatch = pairing_dispatch_;
   pairing_channel_->SetMethodCallHandler(
-      [alive](const flutter::MethodCall<EncodableValue>& call,
-              std::unique_ptr<PairingMethodResult> result) {
+      [dispatch](const flutter::MethodCall<EncodableValue>& call,
+                 std::unique_ptr<PairingMethodResult> result) {
         if (call.method_name() == "log") {
           const auto* line = std::get_if<std::string>(call.arguments());
           if (line == nullptr) {
@@ -250,7 +302,7 @@ bool FlutterWindow::OnCreate() {
           result->Error("invalid-arguments", "pair expects a device ID string");
           return;
         }
-        PairBluetoothDevice(*device_id, std::move(result), alive);
+        PairBluetoothDevice(*device_id, std::move(result), dispatch);
       });
 
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
@@ -267,8 +319,36 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::DrainPairingReplies() {
+  std::deque<PairingReply> replies;
+  {
+    std::lock_guard<std::mutex> lock(pairing_dispatch_->mutex);
+    if (!pairing_dispatch_->alive) {
+      pairing_dispatch_->pending_replies.clear();
+      return;
+    }
+    replies.swap(pairing_dispatch_->pending_replies);
+  }
+  for (auto& reply : replies) {
+    if (!reply.result) continue;
+    if (!reply.is_error) {
+      reply.result->Success(reply.value);
+    } else if (reply.error_details.IsNull()) {
+      reply.result->Error(reply.error_code, reply.error_message);
+    } else {
+      reply.result->Error(reply.error_code, reply.error_message,
+                          reply.error_details);
+    }
+  }
+}
+
 void FlutterWindow::OnDestroy() {
-  alive_->store(false, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(pairing_dispatch_->mutex);
+    pairing_dispatch_->alive = false;
+    pairing_dispatch_->hwnd = nullptr;
+    pairing_dispatch_->pending_replies.clear();
+  }
   pairing_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -281,6 +361,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kPairReplyMessage) {
+    DrainPairingReplies();
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

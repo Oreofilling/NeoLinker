@@ -6,8 +6,10 @@
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
 
-#include <atomic>
+#include <deque>
 #include <memory>
+#include <mutex>
+#include <string>
 
 #include "win32_window.h"
 
@@ -18,6 +20,22 @@ class FlutterWindow : public Win32Window {
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
 
+  struct PairingReply {
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result;
+    bool is_error = false;
+    flutter::EncodableValue value;
+    std::string error_code;
+    std::string error_message;
+    flutter::EncodableValue error_details;
+  };
+
+  struct PairingDispatchState {
+    std::mutex mutex;
+    HWND hwnd = nullptr;
+    bool alive = false;
+    std::deque<PairingReply> pending_replies;
+  };
+
  protected:
   // Win32Window:
   bool OnCreate() override;
@@ -26,6 +44,8 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void DrainPairingReplies();
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -38,10 +58,11 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       pairing_channel_;
 
-  // Shared liveness flag cleared in OnDestroy so detached WinRT pairing
-  // coroutines never reply into a torn-down Flutter engine.
-  std::shared_ptr<std::atomic<bool>> alive_ =
-      std::make_shared<std::atomic<bool>>(true);
+  // Shared UI-thread dispatch state cleared in OnDestroy so detached WinRT
+  // pairing coroutines marshal replies onto the Win32 UI thread and never touch
+  // a torn-down Flutter engine.
+  std::shared_ptr<PairingDispatchState> pairing_dispatch_ =
+      std::make_shared<PairingDispatchState>();
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
