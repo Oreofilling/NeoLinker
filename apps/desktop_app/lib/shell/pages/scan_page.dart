@@ -129,7 +129,9 @@ class _ScanPageState extends State<ScanPage> {
   /// in-app CT-Prov flow.
   Future<void> _confirmApJoin(DiscoveryCandidate device) async {
     final ssid =
-        apSsidFromCandidateId(device.candidateId) ?? device.candidateId;
+        device.apSsid ??
+        apSsidFromCandidateId(device.candidateId) ??
+        device.candidateId;
     final current = await controller.currentWifiSsid();
     if (!mounted) return;
     final choice = await showDialog<_ApJoinChoice>(

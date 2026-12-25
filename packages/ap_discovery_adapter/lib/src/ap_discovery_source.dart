@@ -49,10 +49,12 @@ List<DiscoveryCandidate> apCandidatesFromNetworks(
           candidateId: 'ap:${network.ssid}',
           macSuffix: info.macSuffix,
           modelHint: info.modelHint,
+          apSsid: network.ssid,
           channels: const {DiscoveryChannel.accessPoint},
           provisionable: true,
           busy: false,
           lastSeen: timestamp,
+          lastSeenByChannel: {DiscoveryChannel.accessPoint: timestamp},
           signal: network.rssiEstimate,
         ),
   ];

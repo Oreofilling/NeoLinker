@@ -278,6 +278,121 @@ void main() {
       expect(removed.map((c) => c.macSuffix), ['A1B2C3']);
       expect(registry.snapshot, isEmpty);
     });
+
+    test('live BLE leg prevents eviction after CT-Disc leg expires', () {
+      final registry = DiscoveryRegistry();
+      // CT-Disc seen at t0 (carries lastSeenByChannel); BLE seen at t0+35s
+      // (even without lastSeenByChannel populated).
+      registry.absorb(candidate(
+        const {DiscoveryChannel.ctDisc},
+        lastSeen: t0,
+        lastSeenByChannel: {DiscoveryChannel.ctDisc: t0},
+      ));
+      registry.absorb(
+        bleCandidate('A1B2C3', lastSeen: t0.add(const Duration(seconds: 35))),
+      );
+
+      final removed = registry.sweepExpired(
+        t0.add(const Duration(seconds: 40)),
+        ttl: const Duration(seconds: 12),
+        ttlByChannel: const {
+          DiscoveryChannel.ctDisc: Duration(seconds: 30),
+        },
+      );
+
+      expect(removed, isEmpty);
+      expect(registry.snapshot, hasLength(1));
+      expect(
+        registry.snapshot.single.lastSeenByChannel[DiscoveryChannel.ble],
+        t0.add(const Duration(seconds: 35)),
+      );
+    });
+
+    test('AP and CT-Disc merges do not clear BLE BUSY state', () {
+      final registry = DiscoveryRegistry();
+      registry.absorb(
+        bleCandidate(
+          'A1B2C3',
+          lastSeen: t0,
+          busy: true,
+          provisionable: false,
+        ),
+      );
+      registry.absorb(
+        DiscoveryCandidate(
+          candidateId: 'ap:NE101_A1B2C3',
+          macSuffix: 'A1B2C3',
+          apSsid: 'NE101_A1B2C3',
+          channels: const {DiscoveryChannel.accessPoint},
+          provisionable: true,
+          busy: false,
+          lastSeen: t0.add(const Duration(seconds: 2)),
+        ),
+      );
+      registry.absorb(
+        DiscoveryCandidate(
+          candidateId: 'ctdisc:A1B2C3@eth0',
+          macSuffix: 'A1B2C3',
+          host: '192.168.1.50',
+          channels: const {DiscoveryChannel.ctDisc},
+          provisionable: true,
+          busy: false,
+          lastSeen: t0.add(const Duration(seconds: 3)),
+        ),
+      );
+
+      final merged = registry.snapshot.single;
+      expect(merged.busy, isTrue);
+      expect(merged.provisionable, isFalse);
+      expect(merged.apSsid, 'NE101_A1B2C3');
+
+      // A subsequent BLE sighting with BUSY=0 clears the flag.
+      registry.absorb(
+        bleCandidate(
+          'A1B2C3',
+          lastSeen: t0.add(const Duration(seconds: 4)),
+          busy: false,
+          provisionable: true,
+        ),
+      );
+      expect(registry.snapshot.single.busy, isFalse);
+      expect(registry.snapshot.single.provisionable, isTrue);
+    });
+
+    test('AP SSID survives when CT-Disc discovers the device first', () {
+      final registry = DiscoveryRegistry();
+      registry.absorb(
+        DiscoveryCandidate(
+          candidateId: 'ctdisc:A1B2C3@eth0',
+          macSuffix: 'A1B2C3',
+          host: '192.168.1.50',
+          channels: const {DiscoveryChannel.ctDisc},
+          provisionable: true,
+          busy: false,
+          lastSeen: t0,
+        ),
+      );
+      registry.absorb(
+        DiscoveryCandidate(
+          candidateId: 'ap:NE301_A1B2C3',
+          macSuffix: 'A1B2C3',
+          apSsid: 'NE301_A1B2C3',
+          modelHint: 'NE301',
+          channels: const {DiscoveryChannel.accessPoint},
+          provisionable: true,
+          busy: false,
+          lastSeen: t0.add(const Duration(seconds: 1)),
+        ),
+      );
+
+      final merged = registry.snapshot.single;
+      expect(merged.candidateId, 'ctdisc:A1B2C3@eth0');
+      expect(merged.apSsid, 'NE301_A1B2C3');
+      expect(
+        merged.channels,
+        const {DiscoveryChannel.ctDisc, DiscoveryChannel.accessPoint},
+      );
+    });
   });
 
   group('environment readiness summary', () {

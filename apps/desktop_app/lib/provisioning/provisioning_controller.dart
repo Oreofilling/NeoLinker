@@ -141,6 +141,7 @@ class ProvisioningController extends ChangeNotifier {
   // before BLE, the merged row would otherwise carry the AP id into the
   // GATT chain. Cross-channel handles stay session-side (domain note).
   final Map<String, String> _bleDeviceIds = {};
+  final Map<String, String> _apSsids = {};
   StreamSubscription<DiscoveryCandidate>? _candidateSub;
   Timer? _scanTimer;
   Timer? _sweepTimer;
@@ -552,7 +553,7 @@ class ProvisioningController extends ChangeNotifier {
     DiscoveryCandidate candidate,
     void Function(String step) onStep,
   ) async {
-    final ssid = apSsidFromCandidateId(candidate.candidateId);
+    final ssid = _resolveApSsid(candidate);
     if (ssid == null) {
       if (_machine.phase == SessionPhase.connecting) {
         await _machine.failConnection('channel_unsupported', null);
@@ -752,7 +753,7 @@ class ProvisioningController extends ChangeNotifier {
     linkLostDuringDelivery = _machine.phase == SessionPhase.delivering;
     _linkSub?.cancel();
     _linkSub = null;
-    unawaited(_releaseLink());
+    unawaited(_releaseLink(preserveApRestore: true));
     _machine.markLinkLost();
     _reconnecting = false;
     linkReconnectFailed = false;
@@ -800,7 +801,7 @@ class ProvisioningController extends ChangeNotifier {
         }
         _subscribeLink(deviceId);
       } else {
-        final ssid = apSsidFromCandidateId(candidate.candidateId);
+        final ssid = _resolveApSsid(candidate);
         if (ssid == null) {
           throw const ApJoinException(kJoinNoInterface, 'not an AP candidate');
         }
@@ -836,8 +837,9 @@ class ProvisioningController extends ChangeNotifier {
       _machine.linkRestored(editing: editingSections.isNotEmpty);
     } catch (error) {
       // A half-open failed link must still be cleaned up; the modal
-      // stays and another attempt is allowed.
-      await _releaseLink();
+      // stays and another attempt is allowed, keeping the pre-session Wi-Fi
+      // restore point intact for the next reconnect or session end.
+      await _releaseLink(preserveApRestore: true);
       linkReconnectFailed = true;
       _machine.reportProblem('link_reconnect_failed', '$error');
     } finally {
@@ -1375,11 +1377,18 @@ class ProvisioningController extends ChangeNotifier {
     _stopScanTasks();
     _registry = DiscoveryRegistry();
     _bleDeviceIds.clear();
+    _apSsids.clear();
     _qrFocusSuffix = null;
     _candidateSub = _source.candidates.listen((candidate) {
       _registry.absorb(candidate);
+      final key = _mergeKeyOf(candidate);
       if (candidate.channels.contains(DiscoveryChannel.ble)) {
-        _bleDeviceIds[_mergeKeyOf(candidate)] = candidate.candidateId;
+        _bleDeviceIds[key] = candidate.candidateId;
+      }
+      final apSsid =
+          candidate.apSsid ?? apSsidFromCandidateId(candidate.candidateId);
+      if (apSsid != null) {
+        _apSsids[key] = apSsid;
       }
       if (_machine.phase == SessionPhase.scanning) {
         _machine.reportCandidate();
@@ -1461,10 +1470,19 @@ class ProvisioningController extends ChangeNotifier {
     _scanTimer = null;
   }
 
+  String? _resolveApSsid(DiscoveryCandidate candidate) =>
+      candidate.apSsid ??
+      _apSsids[_mergeKeyOf(candidate)] ??
+      apSsidFromCandidateId(candidate.candidateId);
+
   /// Drops the link and releases session resources (idempotent; used by
   /// the machine's error/cleanup paths). Also stops the link listener —
   /// a self-initiated disconnect must not raise linkLost.
-  Future<void> _releaseLink() async {
+  ///
+  /// When [preserveApRestore] is true (link-loss modal), the pre-session Wi-Fi
+  /// snapshot is retained so a later [reconnectLink] can still restore the
+  /// original network when the session finally finishes.
+  Future<void> _releaseLink({bool preserveApRestore = false}) async {
     _linkSub?.cancel();
     _linkSub = null;
     final session = _session;
@@ -1475,17 +1493,19 @@ class ProvisioningController extends ChangeNotifier {
     if (channel is UniversalCtGattChannel) {
       await channel.close();
     }
-    await _releaseSoftAp();
+    await _releaseSoftAp(preserveApRestore: preserveApRestore);
   }
 
   /// After session disposal closes HTTP transport, restore the previous Wi-Fi or
   /// disconnect the device hotspot if no profile was saved. Restoration is best effort
   /// and reentrant; failures must not block cleanup.
-  Future<void> _releaseSoftAp() async {
+  Future<void> _releaseSoftAp({bool preserveApRestore = false}) async {
     final joined = _apRestoreValid;
     _apRestoreValid = false;
     final point = _apRestore;
-    _apRestore = null;
+    if (!preserveApRestore) {
+      _apRestore = null;
+    }
     if (!joined) return;
     try {
       await _apJoiner.restore(point);

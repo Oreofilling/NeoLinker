@@ -37,6 +37,7 @@ DiscoveryCandidate bleCandidateFromRecord(
   DateTime Function()? now,
 }) {
   final busy = record.info.busy ?? false;
+  final seen = (now ?? DateTime.now)();
   return DiscoveryCandidate(
     candidateId: record.deviceId,
     macSuffix: record.info.macSuffix?.toUpperCase(),
@@ -44,7 +45,8 @@ DiscoveryCandidate bleCandidateFromRecord(
     channels: const {DiscoveryChannel.ble},
     provisionable: busy ? false : (record.info.provisionable ?? true),
     busy: busy,
-    lastSeen: (now ?? DateTime.now)(),
+    lastSeen: seen,
+    lastSeenByChannel: {DiscoveryChannel.ble: seen},
     signal: record.rssi,
   );
 }
