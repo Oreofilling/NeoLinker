@@ -53,6 +53,28 @@ void main() {
     });
   });
 
+  group('web console TLS and session isolation settings', () {
+    test('Windows WebView2 environment does not globally disable TLS checks', () {
+      final settings = windowsWebViewEnvironmentSettings(
+        r'C:\Users\demo\AppData\Roaming\NeoLinker\WebView2',
+      );
+      expect(
+        settings.additionalBrowserArguments ?? '',
+        isNot(contains('--ignore-certificate-errors')),
+      );
+      expect(
+        settings.userDataFolder,
+        r'C:\Users\demo\AppData\Roaming\NeoLinker\WebView2',
+      );
+    });
+
+    test('console WebView runs incognito to isolate cookies across devices', () {
+      final settings = consoleWebViewSettings();
+      expect(settings.javaScriptEnabled, isTrue);
+      expect(settings.incognito, isTrue);
+    });
+  });
+
   group('leavesConsoleOrigin', () {
     final console = Uri.parse('http://192.168.1.1/');
 
