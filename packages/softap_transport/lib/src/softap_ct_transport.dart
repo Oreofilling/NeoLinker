@@ -93,23 +93,37 @@ final class SoftapCtTransport implements ProvTransport {
     if (_closed) {
       throw StateError('transport closed before request sent');
     }
+    final deadline = DateTime.now().add(timeout);
+    Duration remaining() {
+      final left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) {
+        throw TimeoutException('softAP request timed out', timeout);
+      }
+      return left;
+    }
+
     final body = encodeRequest(
       id: request.id,
       op: request.opName,
       data: request.data,
     );
+    final bodyBytes = utf8.encode(body);
+    HttpClientRequest? httpRequest;
     final HttpClientResponse response;
     try {
-      final httpRequest =
-          await _client.openUrl('POST', _endpoint).timeout(timeout);
+      httpRequest =
+          await _client.openUrl('POST', _endpoint).timeout(remaining());
       httpRequest.headers.contentType = ContentType.json;
-      httpRequest.headers.contentLength = utf8.encode(body).length;
-      httpRequest.write(body);
-      response = await httpRequest.close().timeout(timeout);
+      httpRequest.headers.contentLength = bodyBytes.length;
+      httpRequest.add(bodyBytes);
+      response = await httpRequest.close().timeout(remaining());
     } catch (error) {
-      // TimeoutException propagates raw (GATT transport parity): callers
-      // treat it as a request timeout, not as an unreachable device.
-      if (error is TimeoutException) rethrow;
+      if (error is TimeoutException) {
+        httpRequest?.abort(error);
+        // TimeoutException propagates raw (GATT transport parity): callers
+        // treat it as a request timeout, not as an unreachable device.
+        rethrow;
+      }
       throw _mapNetworkError(error);
     }
 
@@ -125,9 +139,13 @@ final class SoftapCtTransport implements ProvTransport {
     final List<int> wire;
     try {
       wire = await response
-          .timeout(timeout)
-          .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
+          .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk))
+          .timeout(remaining());
     } catch (error) {
+      if (error is TimeoutException) {
+        httpRequest.abort(error);
+        rethrow;
+      }
       throw _mapNetworkError(error);
     }
     final ProvEnvelope envelope;

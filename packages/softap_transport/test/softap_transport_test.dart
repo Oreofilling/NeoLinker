@@ -234,6 +234,36 @@ void main() {
     await server.close();
   });
 
+  test('single deadline spans slow headers plus slow body streaming', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final transport = SoftapCtTransport(
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/api/v1/ctprov'),
+    );
+    unawaited(
+      server.first.then((request) async {
+        // Headers arrive after 120ms, then body drips past the 200ms total cap.
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        request.response.statusCode = 200;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write('{"id":1,');
+        await request.response.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+        request.response.write('"op":"device.info.get.result","ok":true,"data":{}}');
+        await request.response.close();
+      }),
+    );
+
+    await expectLater(
+      transport.sendRequest(
+        _req(1, 'device.info.get'),
+        timeout: const Duration(milliseconds: 200),
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+    await transport.close();
+    await server.close();
+  });
+
   test('sendRequest after close throws StateError', () async {
     final transport = SoftapCtTransport(
       endpoint: Uri.parse('http://127.0.0.1:1/api/v1/ctprov'),
