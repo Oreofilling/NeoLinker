@@ -21,7 +21,7 @@ enum NicClass {
 /// Name fragments that mark an adapter as virtual/VPN. Matched
 /// case-insensitively against the OS interface name.
 const List<String> kVirtualNicFragments = [
-  'tun', // WireGuard/OpenVPN TUN
+  'tun', // WireGuard/OpenVPN/macOS utun
   'tap', // OpenVPN TAP
   'vpn',
   'ppp',
@@ -39,11 +39,22 @@ const List<String> kVirtualNicFragments = [
   'teredo',
   'tailscale',
   'zerotier',
+  'wireguard',
+  'mullvad',
+  'clash',
 ];
+
+/// OS interface-name prefixes for macOS virtual/internal links and WireGuard
+/// interfaces (e.g. `awdl0`, `llw0`, `anpi0`, `bridge0`, `ap1`, `wg0`,
+/// `wg-mullvad`) matched without false-matching physical names like `Apple USB`.
+final RegExp _virtualNicPrefix = RegExp(
+  r'^(?:(?:awdl|llw|anpi|bridge|ap|wg)\d+|wg[-_])',
+);
 
 /// Classifies one interface name.
 NicClass classifyNic(String name) {
   final lowered = name.toLowerCase();
+  if (_virtualNicPrefix.hasMatch(lowered)) return NicClass.virtualOrVpn;
   for (final fragment in kVirtualNicFragments) {
     if (lowered.contains(fragment)) return NicClass.virtualOrVpn;
   }

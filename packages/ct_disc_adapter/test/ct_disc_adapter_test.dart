@@ -72,7 +72,14 @@ void main() {
 
   group('classifyNic', () {
     test('physical adapters stay physical', () {
-      for (final name in ['Ethernet', 'WLAN', 'Wi-Fi', 'eno1', 'en0']) {
+      for (final name in [
+        'Ethernet',
+        'WLAN',
+        'Wi-Fi',
+        'eno1',
+        'en0',
+        'Apple USB Ethernet',
+      ]) {
         expect(classifyNic(name), NicClass.physical, reason: name);
       }
     });
@@ -84,9 +91,19 @@ void main() {
         'ZeroTier One',
         'docker0',
         'tun0',
+        'utun3',
         'VMware Network Adapter VMnet1',
         'WSL',
         'VPNNic',
+        'awdl0',
+        'llw0',
+        'anpi0',
+        'bridge0',
+        'ap1',
+        'wg0',
+        'wg-mullvad',
+        'Mullvad',
+        'Clash',
       ]) {
         expect(classifyNic(name), NicClass.virtualOrVpn, reason: name);
       }
@@ -402,18 +419,75 @@ void main() {
       expect(source.joinedNics, isEmpty);
     });
 
-    test('a failing socket factory leaves the channel silent', () async {
-      final source = CtDiscDiscoverySource(
-        nicEnumerator: ({bool includeVirtual = false}) async => [],
-        socketFactory: (names) => throw const SocketException('no bind'),
+    test('a failing socket factory propagates the bind error and clears state',
+        () async {
+      var shouldFail = true;
+      final loopbackSocket = await RawDatagramSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
       );
-      final received = <DiscoveryCandidate>[];
-      final sub = source.candidates.listen(received.add);
-      await source.start(); // must not throw
-      await source.stop();
-      await sub.cancel();
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [
+          NicEndpoint(
+            interfaceName: 'lo0',
+            address: InternetAddress.loopbackIPv4,
+            nicClass: NicClass.physical,
+          ),
+        ],
+        socketFactory: (names) async {
+          if (shouldFail) throw const SocketException('no bind');
+          return loopbackSocket;
+        },
+      );
+      await expectLater(source.start(), throwsA(isA<SocketException>()));
+      expect(source.joinedNics, isEmpty);
 
-      expect(received, isEmpty);
+      // A subsequent start retries cleanly once the port/interface recovers.
+      shouldFail = false;
+      await source.start();
+      expect(source.joinedNics.single.interfaceName, 'lo0');
+      await source.stop();
+    });
+
+    test('setIncludeVirtualNics during start rebinds once startup settles',
+        () async {
+      final gate = Completer<void>();
+      final enumerationFlags = <bool>[];
+      final pool = [
+        await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0),
+        await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0),
+      ];
+      var socketIdx = 0;
+      var closedCount = 0;
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async {
+          enumerationFlags.add(includeVirtual);
+          if (enumerationFlags.length == 1) await gate.future;
+          return [
+            NicEndpoint(
+              interfaceName: includeVirtual ? 'wg0' : 'en0',
+              address: InternetAddress.loopbackIPv4,
+              nicClass: includeVirtual
+                  ? NicClass.virtualOrVpn
+                  : NicClass.physical,
+            ),
+          ];
+        },
+        socketFactory: (names) async =>
+            _CountingCloseSocket(pool[socketIdx++], () => closedCount++),
+      );
+
+      final startFuture = source.start();
+      // Wait for start() to enter nicEnumerator.
+      await Future<void>.delayed(Duration.zero);
+      await source.setIncludeVirtualNics(true);
+      gate.complete();
+      await startFuture;
+
+      expect(enumerationFlags, [false, true]);
+      expect(closedCount, 1);
+      expect(source.joinedNics.single.interfaceName, 'wg0');
+      await source.stop();
     });
   });
 
