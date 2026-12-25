@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <charconv>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -55,7 +56,7 @@ void PostPairingReply(
   ::PostMessage(hwnd, kPairReplyMessage, 0, 0);
 }
 
-constexpr uintmax_t kMaxDiagnosticLogBytes = 512 * 1024;
+constexpr std::uintmax_t kMaxDiagnosticLogBytes = 512 * 1024;
 
 std::filesystem::path DiagnosticLogPath() {
   wchar_t temporary_directory[MAX_PATH + 1] = {};

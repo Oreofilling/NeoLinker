@@ -342,7 +342,9 @@ class DesktopEnvironmentProbe {
       '-Command',
       kAdapterQuery,
     ]);
-    final stdoutFuture = process.stdout.transform(utf8.decoder).join();
+    // Match Process.run's default systemEncoding so localized Windows adapter
+    // names (e.g. GBK on Chinese Windows) never throw FormatException.
+    final stdoutFuture = process.stdout.transform(systemEncoding.decoder).join();
     // Drain stderr concurrently so a verbose warning cannot fill the pipe and
     // block the child before exit.
     final stderrDrain = process.stderr.drain<void>();
