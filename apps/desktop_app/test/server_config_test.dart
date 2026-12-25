@@ -410,4 +410,35 @@ void main() {
       'webhook': {'enable': false},
     });
   });
+
+  testWidgets(
+      'clearing MQTT port fails validation instead of sending the old port', (
+    tester,
+  ) async {
+    final source = FakeSource();
+    final device = _serverDevice('NE301');
+    final controller = _controller(source, (_) => device);
+    addTearDown(source.close);
+    addTearDown(device.close);
+    addTearDown(controller.dispose);
+
+    await _mount(tester, controller);
+    await _connect(tester, source, controller, model: 'NE301');
+    await _openModule(tester, _zh.secMqtt);
+
+    // Clearing the port must keep the box empty (not snap to '0') and block
+    // submission instead of silently sending the prefilled 8883.
+    await _enter(tester, 'mqtt', 'port', '');
+    expect(tester.widget<TextField>(_field('mqtt', 'port')).controller?.text, '');
+    await _submit(tester);
+
+    expect(controller.phase, SessionPhase.editingConfig);
+    expect(device.lastConfigSet, isNull);
+
+    // Entering a valid port unblocks submission.
+    await _enter(tester, 'mqtt', 'port', '1884');
+    await _submit(tester);
+    expect(controller.phase, SessionPhase.completed);
+    expect((device.lastConfigSet!['mqtt'] as Map)['port'], 1884);
+  });
 }

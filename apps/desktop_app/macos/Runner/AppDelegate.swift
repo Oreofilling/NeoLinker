@@ -184,35 +184,40 @@ enum MacWlanChannel {
     locationAuthorized: Bool
   ) -> Bool {
     guard !ssid.isEmpty else { return false }
-    // Path 1: CoreWLAN associate. Needs the CWNetwork object, i.e. a scan,
-    // i.e. the location gate open; skipped while it is closed.
-    if locationAuthorized,
+    let hasPassword = password?.isEmpty == false
+    // Path 1: CoreWLAN in-process associate. Keeps WPA passphrases out of
+    // child-process arguments (unlike networksetup). When joining without a
+    // password (open device AP or saved-network restore), associate via
+    // CoreWLAN only if the target actually advertises open security — calling
+    // associate(to:password: nil) on a saved WPA2/WPA3 network forces an open
+    // association and fails instead of using the Keychain password.
+    if (locationAuthorized || hasPassword),
        let iface = client.interface(),
        let ssidData = ssid.data(using: .utf8),
        let networks = try? iface.scanForNetworks(withSSID: ssidData),
-       let network = networks.first(where: { $0.ssid == ssid }) {
-      do {
-        // associate(to:password:) is void and throws on failure; success
-        // means the association command was accepted.
-        try iface.associate(
-          to: network, password: (password?.isEmpty == false) ? password : nil)
-        return true
-      } catch {
-        // Fall through to networksetup.
+       let network = networks.first(where: { $0.ssid == ssid })
+         ?? (networks.count == 1 ? networks.first : nil) {
+      if hasPassword || network.supportsSecurity(.none) {
+        do {
+          try iface.associate(
+            to: network, password: hasPassword ? password : nil)
+          return true
+        } catch {
+          // Fall through to networksetup.
+        }
       }
     }
-    // Path 2: networksetup join by SSID string — no scan or location
-    // needed, works for the open device APs; both exit status and output
-    // text are checked so "Could not find network ..." is not misread as ok.
+    // Path 2: networksetup join by SSID string — uses macOS Keychain for saved
+    // WPA/WPA2/WPA3 networks on restore without requiring Location Services or
+    // passing a password. Check exit status and trimmed output (networksetup
+    // prints nothing on success) so SSIDs containing words like "error" or
+    // "failed" do not trigger false failures.
     let (_, device) = wifiServiceAndDevice(client: client)
     var args = ["-setairportnetwork", device, ssid]
-    if let password, !password.isEmpty { args.append(password) }
+    if hasPassword, let password { args.append(password) }
     let (out, status) = runTool(networksetup, args)
-    let lower = out.lowercased()
     return status == 0
-      && !lower.contains("failed")
-      && !lower.contains("error")
-      && !lower.contains("could not find")
+      && out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   // MARK: - Helpers

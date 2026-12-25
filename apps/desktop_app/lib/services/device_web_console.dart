@@ -33,9 +33,8 @@ WebConsoleBuilder? defaultWebConsoleBuilder() {
 /// Decides a server-trust (certificate) challenge raised while loading the
 /// device console: the host of the console URL we opened ourselves is
 /// trusted — device consoles ship self-signed certificates by design — and
-/// anything else (a redirect, a foreign host) fails closed. This is the
-/// macOS counterpart of the Windows environment's
-/// `--ignore-certificate-errors`, scoped to that one host.
+/// anything else (a redirect, a foreign host) fails closed. Used on both
+/// Windows (WebView2 `ServerCertificateErrorDetected`) and macOS (WKWebView).
 ServerTrustAuthResponse serverTrustResponseFor(
   Uri url,
   ServerTrustChallenge challenge,
@@ -47,6 +46,20 @@ ServerTrustAuthResponse serverTrustResponseFor(
         : ServerTrustAuthResponseAction.CANCEL,
   );
 }
+
+/// WebView2 environment settings for Windows. TLS validation stays enabled at
+/// the environment level; self-signed trust is scoped per host via
+/// [serverTrustResponseFor].
+WebViewEnvironmentSettings windowsWebViewEnvironmentSettings(
+  String? userDataFolder,
+) =>
+    WebViewEnvironmentSettings(userDataFolder: userDataFolder);
+
+/// Per-console WebView settings shared by Windows and macOS. [incognito] gives
+/// each console mount an isolated InPrivate / non-persistent session so
+/// cookies and storage never bleed across devices sharing a softAP IP.
+InAppWebViewSettings consoleWebViewSettings() =>
+    InAppWebViewSettings(javaScriptEnabled: true, incognito: true);
 
 /// Whether the request that failed had left [console]'s origin — a device
 /// page redirecting somewhere else. The failing address is then the clue,
@@ -83,17 +96,12 @@ Future<WebViewEnvironment?> _obtainSharedEnvironment() {
 }
 
 Future<WebViewEnvironment?> _createSharedEnvironment() async {
+  _sharedError = null;
   final appData = Platform.environment['APPDATA'];
   final profile = appData == null ? null : '$appData\\NeoLinker\\WebView2';
   try {
     final environment = await WebViewEnvironment.create(
-      // Device consoles ride the nginx 443 entry with a self-signed
-      // cert; this WebView2 profile is console-only (own userDataFolder,
-      // never pointed at arbitrary sites), so skip cert validation here.
-      settings: WebViewEnvironmentSettings(
-        userDataFolder: profile,
-        additionalBrowserArguments: '--ignore-certificate-errors',
-      ),
+      settings: windowsWebViewEnvironmentSettings(profile),
     );
     _sharedEnvironment = environment;
     return environment;
@@ -231,15 +239,12 @@ class _DeviceWebConsoleState extends State<DeviceWebConsole> {
           key: ValueKey('${widget.url}#$_attempt'),
           webViewEnvironment: _envGated ? _sharedEnvironment : null,
           initialUrlRequest: URLRequest(url: WebUri(widget.url.toString())),
-          initialSettings: InAppWebViewSettings(javaScriptEnabled: true),
-          // macOS: device consoles ride self-signed certificates, so the
-          // host of the URL we opened is trusted. Attached only there —
-          // the Windows plugin implements the callback too, and Windows
-          // relies on the environment-level flag instead.
-          onReceivedServerTrustAuthRequest: _envGated
-              ? null
-              : (controller, challenge) =>
-                    serverTrustResponseFor(widget.url, challenge),
+          initialSettings: consoleWebViewSettings(),
+          // Device consoles ride self-signed certificates, so trust only the
+          // host we opened ourselves on both Windows WebView2 and macOS
+          // WKWebView.
+          onReceivedServerTrustAuthRequest: (controller, challenge) =>
+              serverTrustResponseFor(widget.url, challenge),
           onWebViewCreated: (controller) => _webController = controller,
           onLoadStop: (controller, url) => _loadedOk = true,
           onReceivedError: (controller, request, error) {

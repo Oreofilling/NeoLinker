@@ -185,14 +185,17 @@ ConfigSection defaultSectionFor(
 
 /// Prefills a draft from config.get read-back: only declared fields are
 /// applied; masked secrets are skipped so the user re-enters them instead of
-/// sending the mask string back to the device.
+/// sending the mask string back to the device. Fields listed in [skipFields]
+/// (already modified by the operator) are left untouched.
 ConfigSection prefillSection(
   ConfigSection section,
   Map<String, Object?> stored, {
   required List<String> declaredFields,
+  Set<String> skipFields = const {},
 }) {
   var result = section;
   for (final field in declaredFields) {
+    if (skipFields.contains(field)) continue;
     final value = stored[field];
     if (value == null) continue;
     if (_secretFields.contains(field) && _isMasked(value)) continue;

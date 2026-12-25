@@ -44,6 +44,20 @@ void main() {
     test('returns null for invalid adapter output', () {
       expect(parseNetAdapters('not json'), isNull);
     });
+
+    test('treats empty PowerShell output as zero adapters (no_wlan_adapter)', () {
+      final adapters = parseNetAdapters('   \r\n');
+      expect(adapters, isEmpty);
+      expect(apChannelReadiness(adapters).reason, 'no_wlan_adapter');
+    });
+
+    test('tolerates non-string scalar fields without throwing TypeError', () {
+      const jsonText =
+          '[{"Name":"Wi-Fi","Status":2,"PhysicalMediaType":"Native 802.11"}]';
+      final adapters = parseNetAdapters(jsonText);
+      expect(adapters, hasLength(1));
+      expect(adapters!.single.status, '2');
+    });
   });
 
   group('apChannelReadiness', () {

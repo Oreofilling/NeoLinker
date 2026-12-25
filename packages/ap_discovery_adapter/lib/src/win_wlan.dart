@@ -260,6 +260,7 @@ final class WinWlanScanner {
     final interfaceList = calloc<Pointer<_WlanInterfaceInfoList>>();
     final networkList = calloc<Pointer<_WlanAvailableNetworkList>>();
     var handleOpen = false;
+    var interfaceListAllocated = false;
     try {
       if (_openHandle(
             2, // WLAN_CLIENT_VERSION_VISTA
@@ -274,10 +275,13 @@ final class WinWlanScanner {
       if (_enumInterfaces(handle.value, nullptr, interfaceList) != 0) {
         return null;
       }
+      interfaceListAllocated = interfaceList.value != nullptr;
+      if (!interfaceListAllocated) {
+        return const <WlanNetwork>[];
+      }
       final list = interfaceList.value.ref;
       final count = list.numberOfItems;
       if (count == 0) {
-        _freeMemory(interfaceList.value.cast<Void>());
         return const <WlanNetwork>[];
       }
 
@@ -291,29 +295,37 @@ final class WinWlanScanner {
         // doubles as the GUID pointer.
         final guidPtr = infoPtr.cast<_Guid>();
         // Cached results of the previous scan first...
-        if (_getNetworks(handle.value, guidPtr, 0, nullptr, networkList) == 0) {
-          final scanned = networkList.value.ref;
-          final netBase = networkList.value.address + _kListHeaderSize;
-          for (var k = 0; k < scanned.numberOfItems; k++) {
-            final raw = Pointer<_WlanAvailableNetwork>.fromAddress(
-                    netBase + k * sizeOf<_WlanAvailableNetwork>())
-                .ref;
-            final ssid = _ssidBytes(raw.dot11Ssid);
-            if (ssid.isEmpty || !seen.add(ssid)) continue;
-            networks.add(WlanNetwork(
-              ssid: ssid,
-              signalQuality: raw.signalQuality,
-              profileName: _wcharArray(raw.profileName, _profileLength(raw)),
-            ));
+        networkList.value = nullptr;
+        if (_getNetworks(handle.value, guidPtr, 0, nullptr, networkList) == 0 &&
+            networkList.value != nullptr) {
+          try {
+            final scanned = networkList.value.ref;
+            final netBase = networkList.value.address + _kListHeaderSize;
+            for (var k = 0; k < scanned.numberOfItems; k++) {
+              final raw = Pointer<_WlanAvailableNetwork>.fromAddress(
+                      netBase + k * sizeOf<_WlanAvailableNetwork>())
+                  .ref;
+              final ssid = _ssidBytes(raw.dot11Ssid);
+              if (ssid.isEmpty || !seen.add(ssid)) continue;
+              networks.add(WlanNetwork(
+                ssid: ssid,
+                signalQuality: raw.signalQuality,
+                profileName: _wcharArray(raw.profileName, _profileLength(raw)),
+              ));
+            }
+          } finally {
+            _freeMemory(networkList.value.cast<Void>());
+            networkList.value = nullptr;
           }
-          _freeMemory(networkList.value.cast<Void>());
         }
         // ...then trigger the next scan (results land asynchronously).
         _scan(handle.value, guidPtr, nullptr, nullptr, nullptr);
       }
-      _freeMemory(interfaceList.value.cast<Void>());
       return networks;
     } finally {
+      if (interfaceListAllocated && interfaceList.value != nullptr) {
+        _freeMemory(interfaceList.value.cast<Void>());
+      }
       if (handleOpen) {
         _closeHandle(handle.value, nullptr);
       }

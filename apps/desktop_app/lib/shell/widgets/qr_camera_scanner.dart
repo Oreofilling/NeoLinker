@@ -118,24 +118,43 @@ Future<String?> fileQrImagePicker() async {
 /// Production frame source: first available camera, preview + stills.
 class CameraQrFrameSource implements QrFrameSource {
   CameraController? _controller;
+  bool _closed = false;
 
   @override
   Future<void> open() async {
+    _closed = false;
     final cameras = await availableCameras();
+    if (_closed) return;
     if (cameras.isEmpty) throw QrNoCameraException();
     final controller = CameraController(
       cameras.first,
       ResolutionPreset.medium,
       enableAudio: false,
     );
+    if (_closed) {
+      await controller.dispose();
+      return;
+    }
     _controller = controller;
-    await controller.initialize();
+    try {
+      await controller.initialize();
+    } catch (_) {
+      if (identical(_controller, controller)) _controller = null;
+      await controller.dispose();
+      rethrow;
+    }
+    if (_closed) {
+      if (identical(_controller, controller)) _controller = null;
+      await controller.dispose();
+    }
   }
 
   @override
   Future<String?> capture() async {
     final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) return null;
+    if (_closed || controller == null || !controller.value.isInitialized) {
+      return null;
+    }
     final file = await controller.takePicture();
     return file.path;
   }
@@ -143,12 +162,15 @@ class CameraQrFrameSource implements QrFrameSource {
   @override
   Widget? buildPreview(BuildContext context) {
     final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) return null;
+    if (_closed || controller == null || !controller.value.isInitialized) {
+      return null;
+    }
     return CameraPreview(controller);
   }
 
   @override
   Future<void> close() async {
+    _closed = true;
     final controller = _controller;
     _controller = null;
     await controller?.dispose();
@@ -229,8 +251,9 @@ class _QrCameraScannerState extends State<QrCameraScanner> {
     _setStatus(_QrScannerStatus.scanning);
 
     while (mounted && _running) {
+      String? path;
       try {
-        final path = await _source.capture();
+        path = await _source.capture();
         if (path != null && mounted && _running) {
           final text = await _decoder(path);
           final uri = text == null ? null : DeviceQrUri.tryParse(text);
@@ -244,7 +267,25 @@ class _QrCameraScannerState extends State<QrCameraScanner> {
         // Transient hiccup (capture raced with the preview, file lock…):
         // back off and try again instead of dropping the scanner.
         await Future<void>.delayed(widget.errorBackoff);
+      } finally {
+        // Real camera captures write temporary JPEGs into the OS temp folder;
+        // delete each still once decoded (or if unmounted mid-capture) so a
+        // long scan session does not accumulate hundreds of orphaned images.
+        if (path != null && _source is CameraQrFrameSource) {
+          unawaited(_deleteTempCapture(path));
+        }
       }
+    }
+  }
+
+  static Future<void> _deleteTempCapture(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {
+      // Best-effort cleanup of OS temp capture files.
     }
   }
 

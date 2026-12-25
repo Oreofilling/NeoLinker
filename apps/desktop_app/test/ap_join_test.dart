@@ -141,8 +141,13 @@ void main() {
       () => controller.phase == SessionPhase.linkLost,
       'ap_unreachable did not map to linkLost',
     );
-    // Link loss releases the link and restores Wi-Fi once.
-    expect(joiner.restores.length, 1);
+    // Link loss releases the link and restores Wi-Fi once, keeping the
+    // original pre-session snapshot for a later reconnect.
+    const originalWifi = WlanRestorePoint(
+      ssid: 'TP-LINK-5G',
+      profileName: 'TP-LINK-5G',
+    );
+    expect(joiner.restores, [originalWifi]);
 
     // Reconnect joins again, rereads capabilities, and rearms the original restore
     // point. Since Wi-Fi editing was active when disconnected, resume editingConfig in
@@ -155,7 +160,67 @@ void main() {
     );
     expect(joiner.joins, hasLength(2));
     await controller.rescan();
-    expect(joiner.restores.length, 2);
+    expect(joiner.restores, [originalWifi, originalWifi]);
+  });
+
+  test('CT-Disc-first merged with AP still joins softAP using the AP SSID', () async {
+    final source = FakeSource();
+    final joiner = FakeApJoiner();
+    final transport = FakeApTransport();
+    final openedUrls = <Uri>[];
+    final controller = await wiredAp(
+      source,
+      joiner,
+      transport,
+      webPageOpener: (url) async {
+        openedUrls.add(url);
+        return true;
+      },
+    );
+
+    final ctdisc = DiscoveryCandidate(
+      candidateId: 'ctdisc:20007F@Ethernet',
+      macSuffix: '20007F',
+      host: '192.168.1.50',
+      channels: const {DiscoveryChannel.ctDisc},
+      provisionable: true,
+      busy: false,
+      lastSeen: DateTime.now(),
+    );
+    final ap = DiscoveryCandidate(
+      candidateId: 'ap:NE301_20007F',
+      macSuffix: '20007F',
+      modelHint: 'NE301',
+      apSsid: 'NE301_20007F',
+      channels: const {DiscoveryChannel.accessPoint},
+      provisionable: true,
+      busy: false,
+      lastSeen: DateTime.now().add(const Duration(seconds: 1)),
+    );
+    source.emit(ctdisc);
+    source.emit(ap);
+    await until(
+      () => controller.candidates.any(
+        (c) =>
+            c.macSuffix == '20007F' &&
+            c.channels.contains(DiscoveryChannel.accessPoint),
+      ),
+      'merged CT-Disc + AP candidate did not surface',
+    );
+
+    final merged = controller.candidates.firstWhere(
+      (c) => c.macSuffix == '20007F',
+    );
+    expect(merged.candidateId, 'ctdisc:20007F@Ethernet');
+    expect(merged.apSsid, 'NE301_20007F');
+
+    await controller.selectCandidate(merged, viaWeb: true);
+    await until(
+      () => controller.phase == SessionPhase.webBrowsing,
+      'merged candidate did not reach webBrowsing over softAP',
+    );
+    expect(joiner.joins, ['NE301_20007F']);
+    expect(openedUrls, [Uri.parse('http://192.168.10.10/')]);
   });
 
   group('web mode opens the device page and holds the joined link', () {

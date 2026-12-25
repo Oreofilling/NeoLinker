@@ -29,6 +29,11 @@ void main() {
     final loaded = SettingsStore(directory: dir.path).load();
     expect(loaded?.theme, ThemeMode.dark);
     expect(loaded?.locale, const Locale('en'));
+    // Atomic rename must leave no temporary sibling file behind.
+    expect(
+      File.fromUri(dir.uri.resolve('settings.json.tmp')).existsSync(),
+      isFalse,
+    );
   });
 
   test('macOS persists in Application Support without APPDATA', () async {

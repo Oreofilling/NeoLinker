@@ -95,6 +95,9 @@ class _QrGuidePageState extends State<QrGuidePage> {
 
   void _rearmScan() {
     if (!mounted || controller.phase != SessionPhase.scanEmpty) return;
+    // Do not spin-retry when every discovery source failed to start; only
+    // re-arm after a normal empty scan timeout.
+    if (controller.lastProblem?.reason == 'source_start_failed') return;
     unawaited(controller.rescan());
   }
 
@@ -146,9 +149,19 @@ class _QrGuidePageState extends State<QrGuidePage> {
   }
 
   void _connectMatch(DiscoveryCandidate candidate) {
-    // The shell snaps back to the flow workspace when the phase leaves the
-    // scan family — no local navigation needed.
-    controller.selectCandidate(candidate);
+    if (candidate.channels.contains(DiscoveryChannel.ble)) {
+      // The shell snaps back to the flow workspace when the phase leaves the
+      // scan family — no local navigation needed.
+      controller.selectCandidate(candidate);
+      return;
+    }
+    // Non-BLE rows (AP-only requiring Wi-Fi switch confirmation, or CT-Disc
+    // LAN-only devices like NE503) are handled from the scan table rather than
+    // the direct BLE connect chain. Focus the row and return to ScanPage.
+    if (candidate.macSuffix != null) {
+      controller.focusQrCandidate(candidate.macSuffix!);
+    }
+    widget.onExit();
   }
 
   @override

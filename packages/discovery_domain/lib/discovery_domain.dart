@@ -71,6 +71,7 @@ final class DiscoveryCandidate {
     this.macSuffix,
     this.modelHint,
     this.host,
+    this.apSsid,
     this.signal,
   });
 
@@ -86,6 +87,11 @@ final class DiscoveryCandidate {
   /// loopback-bound local port), so only the address flows — consumers
   /// pick the port for the surface they open (device console/API = 443).
   final String? host;
+
+  /// Device softAP SSID when observed over the AP channel; preserved across
+  /// cross-channel merges even when another channel (e.g. CT-Disc or BLE)
+  /// supplied the initial [candidateId].
+  final String? apSsid;
 
   /// Known model name; unknown models remain visible and connectable.
   final String? modelHint;
@@ -117,6 +123,7 @@ final class DiscoveryCandidate {
     String? macSuffix,
     String? modelHint,
     String? host,
+    String? apSsid,
     Set<DiscoveryChannel>? channels,
     bool? provisionable,
     bool? busy,
@@ -129,6 +136,7 @@ final class DiscoveryCandidate {
         macSuffix: macSuffix ?? this.macSuffix,
         modelHint: modelHint ?? this.modelHint,
         host: host ?? this.host,
+        apSsid: apSsid ?? this.apSsid,
         channels: channels ?? this.channels,
         provisionable: provisionable ?? this.provisionable,
         busy: busy ?? this.busy,
@@ -229,46 +237,68 @@ final class DiscoveryRegistry {
       (candidate.macSuffix ?? candidate.candidateId).toUpperCase();
 
   /// Merge rules: retain first nonnull candidateId/macSuffix/modelHint, union channels,
-  /// and use the later lastSeen. signal/host use the latest nonnull value so DHCP
-  /// updates work. busy/provisionable follow the latest observation, with BUSY forcing
-  /// provisioning off.
+  /// and use the later lastSeen. signal/host/apSsid use the latest nonnull value so
+  /// DHCP and AP sightings stay current. Only BLE observations carry authoritative
+  /// BUSY/PROVISIONABLE flags: non-BLE sightings (AP/CT-Disc) never clear an existing
+  /// BLE BUSY or provisionable verdict.
   DiscoveryCandidate _merge(
     DiscoveryCandidate older,
     DiscoveryCandidate newer,
-  ) =>
-      older.copyWith(
-        macSuffix: older.macSuffix ?? newer.macSuffix,
-        modelHint: older.modelHint ?? newer.modelHint,
-        host: newer.host ?? older.host,
-        channels: <DiscoveryChannel>{...older.channels, ...newer.channels},
-        busy: newer.busy,
-        provisionable: newer.busy ? false : newer.provisionable,
-        lastSeen: newer.lastSeen.isAfter(older.lastSeen)
-            ? newer.lastSeen
-            : older.lastSeen,
-        signal: newer.signal ?? older.signal,
-        lastSeenByChannel: _mergeLastSeenByChannel(
-          older.lastSeenByChannel,
-          newer.lastSeenByChannel,
-        ),
-      );
-
-  /// Union of the two per-channel liveness maps; the newer timestamp
-  /// wins per channel. Returns copies so a merged row never aliases the
-  /// absorbed candidate's map.
-  static Map<DiscoveryChannel, DateTime> _mergeLastSeenByChannel(
-    Map<DiscoveryChannel, DateTime> older,
-    Map<DiscoveryChannel, DateTime> newer,
   ) {
-    if (older.isEmpty) return Map<DiscoveryChannel, DateTime>.of(newer);
-    if (newer.isEmpty) return Map<DiscoveryChannel, DateTime>.of(older);
-    final merged = Map<DiscoveryChannel, DateTime>.of(older);
-    newer.forEach((channel, seen) {
-      final existing = merged[channel];
-      if (existing == null || seen.isAfter(existing)) {
-        merged[channel] = seen;
+    final newerHasBle = newer.channels.contains(DiscoveryChannel.ble);
+    final olderHasBle = older.channels.contains(DiscoveryChannel.ble);
+    final keepOlderBleStatus = olderHasBle && !newerHasBle;
+    final busy = keepOlderBleStatus ? older.busy : newer.busy;
+    final provisionable = keepOlderBleStatus
+        ? older.provisionable
+        : (newer.busy ? false : newer.provisionable);
+    return older.copyWith(
+      macSuffix: older.macSuffix ?? newer.macSuffix,
+      modelHint: older.modelHint ?? newer.modelHint,
+      host: newer.host ?? older.host,
+      apSsid: newer.apSsid ?? older.apSsid,
+      channels: <DiscoveryChannel>{...older.channels, ...newer.channels},
+      busy: busy,
+      provisionable: provisionable,
+      lastSeen: newer.lastSeen.isAfter(older.lastSeen)
+          ? newer.lastSeen
+          : older.lastSeen,
+      signal: newer.signal ?? older.signal,
+      lastSeenByChannel: _mergeLastSeenByChannel(older, newer),
+    );
+  }
+
+  /// Union of the two per-channel liveness maps; the newer timestamp wins per
+  /// channel. When either side carries per-channel timestamps, backfill any
+  /// unlabeled leg from that candidate's [DiscoveryCandidate.channels] and
+  /// [DiscoveryCandidate.lastSeen] so a slow-beacon channel (CT-Disc) expiring
+  /// cannot evict a live BLE or AP leg.
+  static Map<DiscoveryChannel, DateTime> _mergeLastSeenByChannel(
+    DiscoveryCandidate older,
+    DiscoveryCandidate newer,
+  ) {
+    if (older.lastSeenByChannel.isEmpty && newer.lastSeenByChannel.isEmpty) {
+      return const {};
+    }
+    final merged = <DiscoveryChannel, DateTime>{};
+    void recordAll(DiscoveryCandidate candidate) {
+      candidate.lastSeenByChannel.forEach((channel, seen) {
+        final existing = merged[channel];
+        if (existing == null || seen.isAfter(existing)) {
+          merged[channel] = seen;
+        }
+      });
+      for (final channel in candidate.channels) {
+        if (candidate.lastSeenByChannel.containsKey(channel)) continue;
+        final existing = merged[channel];
+        if (existing == null || candidate.lastSeen.isAfter(existing)) {
+          merged[channel] = candidate.lastSeen;
+        }
       }
-    });
+    }
+
+    recordAll(older);
+    recordAll(newer);
     return merged;
   }
 }

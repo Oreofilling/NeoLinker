@@ -91,8 +91,12 @@ class ProvisioningController extends ChangeNotifier {
     _phaseSub = _machine.phaseChanges.listen(_onPhaseChanged);
     _problemSub = _machine.problems.listen((problem) {
       lastProblem = problem;
-      notifyListeners();
+      _notify();
     });
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
   }
 
   /// Scan window; expiration without candidates enters scanEmpty.
@@ -141,6 +145,7 @@ class ProvisioningController extends ChangeNotifier {
   // before BLE, the merged row would otherwise carry the AP id into the
   // GATT chain. Cross-channel handles stay session-side (domain note).
   final Map<String, String> _bleDeviceIds = {};
+  final Map<String, String> _apSsids = {};
   StreamSubscription<DiscoveryCandidate>? _candidateSub;
   Timer? _scanTimer;
   Timer? _sweepTimer;
@@ -292,7 +297,7 @@ class ProvisioningController extends ChangeNotifier {
     final source = _ctDiscSource;
     if (source == null) return;
     await source.setIncludeVirtualNics(includeVirtual);
-    notifyListeners();
+    _notify();
   }
 
   /// Machine phase -> flow page id (the shell switches its workspace on
@@ -327,7 +332,7 @@ class ProvisioningController extends ChangeNotifier {
     if (_selfChecking) return;
     _selfChecking = true;
     _cancelSelfCheckHold();
-    notifyListeners();
+    _notify();
     // The outer finally guarantees the in-flight flag resets even if the
     // probe layer ever throws — a stuck flag would silence the re-check
     // button forever (round-3 A2). It also spans the per-channel walk so a
@@ -338,9 +343,10 @@ class ProvisioningController extends ChangeNotifier {
       } finally {
         selfCheckAt = DateTime.now();
       }
+      if (_disposed) return;
       final report = environmentReport!;
       if (_machine.phase != SessionPhase.selfChecking) {
-        notifyListeners();
+        _notify();
         return;
       }
       if (!report.canProceed) {
@@ -352,13 +358,13 @@ class ProvisioningController extends ChangeNotifier {
               .map((entry) => '${entry.channel.name}: ${entry.reason}')
               .join(', '),
         );
-        notifyListeners();
+        _notify();
         return;
       }
       if (selfCheckHold == Duration.zero) {
         _selfCheckHeld = false;
         _machine.completeSelfCheck(canProceed: true);
-        notifyListeners();
+        _notify();
         return;
       }
       // v6 walk: reveal the channels one-by-one before arming the countdown;
@@ -368,24 +374,24 @@ class ProvisioningController extends ChangeNotifier {
       // arm the countdown while the page is still holding for it.
       if (_disposed) return;
       if (_selfCheckHeld || _machine.phase != SessionPhase.selfChecking) {
-        notifyListeners();
+        _notify();
         return;
       }
       selfCheckCountdown = selfCheckHold.inSeconds;
       _selfCheckHeld = false;
-      notifyListeners();
+      _notify();
       _selfCheckTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         final left = (selfCheckCountdown ?? 0) - 1;
         if (left <= 0) {
           startScanNow();
         } else {
           selfCheckCountdown = left;
-          notifyListeners();
+          _notify();
         }
       });
     } finally {
       _selfChecking = false;
-      if (!_disposed) notifyListeners();
+      _notify();
     }
   }
 
@@ -395,7 +401,7 @@ class ProvisioningController extends ChangeNotifier {
   Future<void> _walkChannels(int channelCount) async {
     if (channelCount <= 0) return;
     selfCheckWalkIndex = 0;
-    notifyListeners();
+    _notify();
     final walked = Completer<void>();
     _walkCompleter = walked;
     _walkTimer = Timer.periodic(_walkStep, (_) {
@@ -404,7 +410,7 @@ class ProvisioningController extends ChangeNotifier {
         _cancelChannelWalk();
       } else {
         selfCheckWalkIndex = next;
-        notifyListeners();
+        _notify();
       }
     });
     await walked.future;
@@ -416,7 +422,7 @@ class ProvisioningController extends ChangeNotifier {
     if (selfCheckCountdown == null && selfCheckWalkIndex < 0) return;
     _cancelSelfCheckHold();
     _selfCheckHeld = true;
-    notifyListeners();
+    _notify();
   }
 
   /// Enters scanning immediately or when the countdown expires.
@@ -425,7 +431,7 @@ class ProvisioningController extends ChangeNotifier {
     _cancelSelfCheckHold();
     _selfCheckHeld = false;
     _machine.completeSelfCheck(canProceed: true);
-    notifyListeners();
+    _notify();
   }
 
   void _cancelSelfCheckHold() {
@@ -460,7 +466,7 @@ class ProvisioningController extends ChangeNotifier {
     webPageOpened = false;
     connectSteps.clear();
     connectStepTimes.clear();
-    notifyListeners();
+    _notify();
     await _machine.selectCandidate();
     await _connectChain(candidate);
   }
@@ -469,7 +475,7 @@ class ProvisioningController extends ChangeNotifier {
     void onStep(String step) {
       connectSteps.add(step);
       connectStepTimes.add(DateTime.now());
-      notifyListeners();
+      _notify();
     }
 
     // Channel guard: BLE and softAP carry connect chains; a CT-Disc-only
@@ -481,7 +487,7 @@ class ProvisioningController extends ChangeNotifier {
     if (!viaBle && !viaAp) {
       if (_machine.phase == SessionPhase.connecting) {
         await _machine.failConnection('channel_unsupported', null);
-        notifyListeners();
+        _notify();
       }
       return;
     }
@@ -525,8 +531,10 @@ class ProvisioningController extends ChangeNotifier {
       if (_machine.phase != SessionPhase.readingCapabilities) return;
       onStep('reading device info');
       deviceInfo = await session.fetchDeviceInfo();
+      if (_machine.phase != SessionPhase.readingCapabilities) return;
       onStep('reading capabilities');
       capabilities = await session.fetchCapabilities();
+      if (_machine.phase != SessionPhase.readingCapabilities) return;
       _machine.capabilitiesRead();
       // Link-loss detection starts here: failures during connect or the
       // capabilities read already have their own error pages; only a drop
@@ -541,7 +549,7 @@ class ProvisioningController extends ChangeNotifier {
         await _machine.failCapabilities('capabilities_failed', '$error');
       }
     } finally {
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -552,12 +560,12 @@ class ProvisioningController extends ChangeNotifier {
     DiscoveryCandidate candidate,
     void Function(String step) onStep,
   ) async {
-    final ssid = apSsidFromCandidateId(candidate.candidateId);
+    final ssid = _resolveApSsid(candidate);
     if (ssid == null) {
       if (_machine.phase == SessionPhase.connecting) {
         await _machine.failConnection('channel_unsupported', null);
       }
-      notifyListeners();
+      _notify();
       return;
     }
     ProvTransport? transport;
@@ -577,6 +585,7 @@ class ProvisioningController extends ChangeNotifier {
       // reuses the point captured here — mid-drop capture would snapshot
       // the broken state instead.
       _apRestore = await _apJoiner.capture();
+      if (_machine.phase != SessionPhase.connecting) return;
       _apRestoreValid = true;
       await _apJoiner.join(
         ssid,
@@ -601,7 +610,7 @@ class ProvisioningController extends ChangeNotifier {
         if (_webConsole == null) {
           await _openWebPage();
         }
-        notifyListeners();
+        _notify();
         return;
       }
       onStep('device link');
@@ -618,8 +627,10 @@ class ProvisioningController extends ChangeNotifier {
         if (_machine.phase != SessionPhase.readingCapabilities) return;
         onStep('reading device info');
         deviceInfo = await session.fetchDeviceInfo();
+        if (_machine.phase != SessionPhase.readingCapabilities) return;
         onStep('reading capabilities');
         capabilities = await session.fetchCapabilities();
+        if (_machine.phase != SessionPhase.readingCapabilities) return;
         _machine.capabilitiesRead();
         // softAP has no push link-state stream: drops surface as
         // ap_unreachable from the ops themselves (see _isApLinkDrop).
@@ -632,20 +643,20 @@ class ProvisioningController extends ChangeNotifier {
           await _machine.failCapabilities(_apFailureReason(error), '$error');
         }
       } finally {
-        notifyListeners();
+        _notify();
       }
     } on ApJoinException catch (error) {
       await transport?.close();
       if (_machine.phase == SessionPhase.connecting) {
         await _machine.failConnection(error.codeName, error.message);
       }
-      notifyListeners();
+      _notify();
     } catch (error) {
       await transport?.close();
       if (_machine.phase == SessionPhase.connecting) {
         await _machine.failConnection('connect_failed', '$error');
       }
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -662,7 +673,7 @@ class ProvisioningController extends ChangeNotifier {
       return;
     }
     _machine.switchCandidate();
-    notifyListeners();
+    _notify();
   }
 
   /// Retries the same candidate immediately using the original web/provisioning mode.
@@ -695,7 +706,7 @@ class ProvisioningController extends ChangeNotifier {
   Future<void> reopenWebPage() async {
     if (_machine.phase != SessionPhase.webBrowsing) return;
     await _openWebPage();
-    notifyListeners();
+    _notify();
   }
 
   Future<void> _openWebPage() async {
@@ -752,11 +763,11 @@ class ProvisioningController extends ChangeNotifier {
     linkLostDuringDelivery = _machine.phase == SessionPhase.delivering;
     _linkSub?.cancel();
     _linkSub = null;
-    unawaited(_releaseLink());
+    unawaited(_releaseLink(preserveApRestore: true));
     _machine.markLinkLost();
     _reconnecting = false;
     linkReconnectFailed = false;
-    notifyListeners();
+    _notify();
   }
 
   /// The modal's "reconnect": same chain as the initial selection
@@ -771,7 +782,7 @@ class ProvisioningController extends ChangeNotifier {
     if (candidate == null) return;
     _reconnecting = true;
     linkReconnectFailed = false;
-    notifyListeners();
+    _notify();
     try {
       // Rebuild by channel: pairing/GATT for BLE, hotspot join for softAP. Reuse the
       // original Wi-Fi restore point; the current radio state is not the restore
@@ -792,7 +803,15 @@ class ProvisioningController extends ChangeNotifier {
         final session = CtSessionClient(channel);
         _session = session;
         await session.open();
+        if (_machine.phase != SessionPhase.linkLost) {
+          await _releaseLink();
+          return;
+        }
         deviceInfo = await session.fetchDeviceInfo();
+        if (_machine.phase != SessionPhase.linkLost) {
+          await _releaseLink();
+          return;
+        }
         capabilities = await session.fetchCapabilities();
         if (_machine.phase != SessionPhase.linkLost) {
           await _releaseLink();
@@ -800,7 +819,7 @@ class ProvisioningController extends ChangeNotifier {
         }
         _subscribeLink(deviceId);
       } else {
-        final ssid = apSsidFromCandidateId(candidate.candidateId);
+        final ssid = _resolveApSsid(candidate);
         if (ssid == null) {
           throw const ApJoinException(kJoinNoInterface, 'not an AP candidate');
         }
@@ -818,15 +837,27 @@ class ProvisioningController extends ChangeNotifier {
         );
         // The drop's release already consumed the restore flag while the
         // captured point stays the true target — re-arm so the eventual
-        // session end still restores the pre-session Wi-Fi.
+        // session end (or a mid-join abort) restores the pre-session Wi-Fi.
         _apRestoreValid = true;
+        if (_machine.phase != SessionPhase.linkLost) {
+          await _releaseLink();
+          return;
+        }
         final transport =
             _apTransportFactory?.call(endpoint) ??
             SoftapCtTransport(endpoint: endpoint);
         final session = CtSessionClient.overTransport(transport);
         _session = session;
         await session.open();
+        if (_machine.phase != SessionPhase.linkLost) {
+          await _releaseLink();
+          return;
+        }
         deviceInfo = await session.fetchDeviceInfo();
+        if (_machine.phase != SessionPhase.linkLost) {
+          await _releaseLink();
+          return;
+        }
         capabilities = await session.fetchCapabilities();
         if (_machine.phase != SessionPhase.linkLost) {
           await _releaseLink();
@@ -836,13 +867,14 @@ class ProvisioningController extends ChangeNotifier {
       _machine.linkRestored(editing: editingSections.isNotEmpty);
     } catch (error) {
       // A half-open failed link must still be cleaned up; the modal
-      // stays and another attempt is allowed.
-      await _releaseLink();
+      // stays and another attempt is allowed, keeping the pre-session Wi-Fi
+      // restore point intact for the next reconnect or session end.
+      await _releaseLink(preserveApRestore: true);
       linkReconnectFailed = true;
       _machine.reportProblem('link_reconnect_failed', '$error');
     } finally {
       _reconnecting = false;
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -851,7 +883,7 @@ class ProvisioningController extends ChangeNotifier {
     final normalized = suffix.toUpperCase();
     if (_qrFocusSuffix == normalized) return;
     _qrFocusSuffix = normalized;
-    notifyListeners();
+    _notify();
   }
 
   /// Rescan from the empty/results page: releases link and sources, back
@@ -860,7 +892,7 @@ class ProvisioningController extends ChangeNotifier {
   Future<void> rescan() async {
     await _machine.cleanup();
     _clearEditingState();
-    notifyListeners();
+    _notify();
   }
 
   // ---- M3: form drafts, delivery, network scan ----
@@ -894,6 +926,11 @@ class ProvisioningController extends ChangeNotifier {
   /// later (one-module-at-a-time flow) prefill from the same snapshot
   /// without a second request.
   Map<String, Map<String, Object?>>? _storedConfig;
+
+  /// Fields modified by the operator in the current editing round, keyed by
+  /// section name, so an asynchronous config.get prefill never overwrites
+  /// user input.
+  final Map<String, Set<String>> _dirtyFields = <String, Set<String>>{};
 
   /// communication.scan in flight (scan button state).
   bool get networkScanning => _networkScanning;
@@ -931,6 +968,7 @@ class ProvisioningController extends ChangeNotifier {
       for (final name in ordered)
         name: defaultSectionFor(name, declaredNetworks: declaredNetworks),
     };
+    _dirtyFields.clear();
     sectionProblems = const {};
     deliveryResult = null;
     prefillDone = false;
@@ -939,7 +977,7 @@ class ProvisioningController extends ChangeNotifier {
     scanMore = false;
     _scanCursor = '';
     _machine.beginEditing();
-    notifyListeners();
+    _notify();
     // config.get prefill degrades gracefully (unsupported/failed never
     // blocks the form).
     unawaited(_prefillDrafts());
@@ -980,7 +1018,7 @@ class ProvisioningController extends ChangeNotifier {
     }
     drafts = {...drafts, name: draft};
     _validateSection(name);
-    notifyListeners();
+    _notify();
   }
 
   /// Removes an opened section from this editing round so it is neither
@@ -997,6 +1035,7 @@ class ProvisioningController extends ChangeNotifier {
       for (final entry in drafts.entries)
         if (entry.key != name) entry.key: entry.value,
     };
+    _dirtyFields.remove(name);
     sectionProblems = {
       for (final entry in sectionProblems.entries)
         if (entry.key != name) entry.key: entry.value,
@@ -1007,11 +1046,11 @@ class ProvisioningController extends ChangeNotifier {
       scanMore = false;
       _scanCursor = '';
     }
-    notifyListeners();
+    _notify();
   }
 
   /// Fills drafts from config.get read-back (declared fields only; masked
-  /// secrets are skipped).
+  /// secrets and operator-edited fields are skipped).
   Future<void> _prefillDrafts() async {
     final session = _session;
     if (session == null) {
@@ -1032,7 +1071,7 @@ class ProvisioningController extends ChangeNotifier {
     prefillDone = true;
     _storedConfig = stored;
     if (stored == null) {
-      notifyListeners();
+      _notify();
       return;
     }
     if (_machine.phase != SessionPhase.editingConfig) return;
@@ -1042,10 +1081,11 @@ class ProvisioningController extends ChangeNotifier {
           entry.value,
           stored[entry.key] ?? const {},
           declaredFields: _editingSectionFields[entry.key] ?? const [],
+          skipFields: _dirtyFields[entry.key] ?? const {},
         ),
     };
     _validateDrafts();
-    notifyListeners();
+    _notify();
   }
 
   /// Field update from the form: store the draft and re-validate that
@@ -1053,9 +1093,19 @@ class ProvisioningController extends ChangeNotifier {
   void updateDraft(ConfigSection section) {
     if (_machine.phase != SessionPhase.editingConfig) return;
     if (!editingSections.contains(section.name)) return;
+    final previous = drafts[section.name];
+    if (previous != null) {
+      final declared = _editingSectionFields[section.name] ?? const <String>[];
+      final dirty = _dirtyFields.putIfAbsent(section.name, () => <String>{});
+      for (final field in declared) {
+        if (fieldValue(previous, field) != fieldValue(section, field)) {
+          dirty.add(field);
+        }
+      }
+    }
     drafts = {...drafts, section.name: section};
     _validateSection(section.name);
-    notifyListeners();
+    _notify();
   }
 
   void _validateSection(String name) {
@@ -1091,7 +1141,7 @@ class ProvisioningController extends ChangeNotifier {
     // field names); section-level gating comes from assembly.
     _validateDrafts();
     if (sectionProblems.values.any((list) => list.isNotEmpty)) {
-      notifyListeners();
+      _notify();
       return;
     }
     final payload = assembleDraftPayload();
@@ -1101,12 +1151,12 @@ class ProvisioningController extends ChangeNotifier {
         (grouped[problem.field] ??= []).add(problem);
       }
       sectionProblems = grouped;
-      notifyListeners();
+      _notify();
       return;
     }
 
     _machine.beginDelivery();
-    notifyListeners();
+    _notify();
     try {
       deliveryResult = await session.setConfig(payload.payload);
       // The drop may land while config.set is in flight: linkLost owns
@@ -1144,14 +1194,14 @@ class ProvisioningController extends ChangeNotifier {
         _machine.failOperation('config_set_failed', '$error');
       }
     }
-    notifyListeners();
+    _notify();
   }
 
   /// Back to the form after a rejected delivery (drafts preserved).
   void editAgain() {
     if (_machine.phase != SessionPhase.operationError) return;
     _machine.editAgain();
-    notifyListeners();
+    _notify();
   }
 
   /// Finishes the session: §11 close -> release the link -> back to the
@@ -1169,12 +1219,13 @@ class ProvisioningController extends ChangeNotifier {
     }
     await _machine.cleanup();
     _clearEditingState();
-    notifyListeners();
+    _notify();
   }
 
   void _clearEditingState() {
     editingSections = const [];
     drafts = const {};
+    _dirtyFields.clear();
     sectionProblems = const {};
     deliveryResult = null;
     prefillDone = false;
@@ -1198,7 +1249,7 @@ class ProvisioningController extends ChangeNotifier {
     scanItems = const [];
     scanMore = false;
     _scanCursor = '';
-    notifyListeners();
+    _notify();
     try {
       final result = await session.scanNetworks(section: section);
       if (_machine.phase != SessionPhase.editingConfig) return;
@@ -1219,7 +1270,7 @@ class ProvisioningController extends ChangeNotifier {
       scanMore = false;
     } finally {
       _networkScanning = false;
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -1234,7 +1285,7 @@ class ProvisioningController extends ChangeNotifier {
     final session = _session;
     if (session == null) return;
     _networkScanning = true;
-    notifyListeners();
+    _notify();
     try {
       final result = await session.scanNetworks(
         section: scanSection!,
@@ -1256,7 +1307,7 @@ class ProvisioningController extends ChangeNotifier {
       scanMore = false;
     } finally {
       _networkScanning = false;
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -1283,7 +1334,7 @@ class ProvisioningController extends ChangeNotifier {
   void _onPhaseChanged(SessionPhase phase) {
     if (phase == SessionPhase.scanning) _startScan();
     _syncSweepTimer(phase);
-    notifyListeners();
+    _notify();
   }
 
   /// Runs candidate expiry and age-label repainting during scanning and results.
@@ -1315,7 +1366,7 @@ class ProvisioningController extends ChangeNotifier {
               },
             )
             .isNotEmpty) {
-          notifyListeners();
+          _notify();
         }
       } else if (_machine.phase == SessionPhase.resultsAvailable) {
         // Apply channel TTLs to results too; reopen scanning when every row expires.
@@ -1328,7 +1379,7 @@ class ProvisioningController extends ChangeNotifier {
           unawaited(rescan());
           return;
         }
-        notifyListeners();
+        _notify();
       }
     });
   }
@@ -1375,16 +1426,23 @@ class ProvisioningController extends ChangeNotifier {
     _stopScanTasks();
     _registry = DiscoveryRegistry();
     _bleDeviceIds.clear();
+    _apSsids.clear();
     _qrFocusSuffix = null;
     _candidateSub = _source.candidates.listen((candidate) {
       _registry.absorb(candidate);
+      final key = _mergeKeyOf(candidate);
       if (candidate.channels.contains(DiscoveryChannel.ble)) {
-        _bleDeviceIds[_mergeKeyOf(candidate)] = candidate.candidateId;
+        _bleDeviceIds[key] = candidate.candidateId;
+      }
+      final apSsid =
+          candidate.apSsid ?? apSsidFromCandidateId(candidate.candidateId);
+      if (apSsid != null) {
+        _apSsids[key] = apSsid;
       }
       if (_machine.phase == SessionPhase.scanning) {
         _machine.reportCandidate();
       }
-      notifyListeners();
+      _notify();
     });
     unawaited(_startSourceGuarded());
     _scanTimer = Timer(scanTimeout, () {
@@ -1392,10 +1450,10 @@ class ProvisioningController extends ChangeNotifier {
         _machine.reportScanTimeout();
         // Empty results must release the underlying discovery resources too.
         unawaited(_stopSources());
-        notifyListeners();
+        _notify();
       }
     });
-    notifyListeners();
+    _notify();
   }
 
   /// Handle source startup failures by recording a problem and entering the empty
@@ -1405,6 +1463,10 @@ class ProvisioningController extends ChangeNotifier {
   Future<void> _startSourceGuarded() async {
     try {
       await _source.start();
+      if (_disposed) {
+        await _stopSources();
+        return;
+      }
       // A source that refused to start while its siblings run (radio
       // off, adapter missing) only degrades the scan: the healthy
       // channels keep feeding the registry, and the composite retries
@@ -1423,11 +1485,18 @@ class ProvisioningController extends ChangeNotifier {
       // merged away by the registry.
       await _fireProbeCapableSources();
     } catch (error) {
-      if (_machine.phase == SessionPhase.scanning) {
+      if (!_disposed && _machine.phase == SessionPhase.scanning) {
         _stopScanTasks();
+        // Record synchronously before reportScanTimeout() notifies listeners so
+        // listeners reacting to scanEmpty immediately see source_start_failed.
+        lastProblem = SessionProblem(
+          _machine.phase,
+          'source_start_failed',
+          '$error',
+        );
         _machine.reportProblem('source_start_failed', '$error');
         _machine.reportScanTimeout();
-        notifyListeners();
+        _notify();
       }
     }
   }
@@ -1461,10 +1530,19 @@ class ProvisioningController extends ChangeNotifier {
     _scanTimer = null;
   }
 
+  String? _resolveApSsid(DiscoveryCandidate candidate) =>
+      candidate.apSsid ??
+      _apSsids[_mergeKeyOf(candidate)] ??
+      apSsidFromCandidateId(candidate.candidateId);
+
   /// Drops the link and releases session resources (idempotent; used by
   /// the machine's error/cleanup paths). Also stops the link listener —
   /// a self-initiated disconnect must not raise linkLost.
-  Future<void> _releaseLink() async {
+  ///
+  /// When [preserveApRestore] is true (link-loss modal), the pre-session Wi-Fi
+  /// snapshot is retained so a later [reconnectLink] can still restore the
+  /// original network when the session finally finishes.
+  Future<void> _releaseLink({bool preserveApRestore = false}) async {
     _linkSub?.cancel();
     _linkSub = null;
     final session = _session;
@@ -1475,17 +1553,19 @@ class ProvisioningController extends ChangeNotifier {
     if (channel is UniversalCtGattChannel) {
       await channel.close();
     }
-    await _releaseSoftAp();
+    await _releaseSoftAp(preserveApRestore: preserveApRestore);
   }
 
   /// After session disposal closes HTTP transport, restore the previous Wi-Fi or
   /// disconnect the device hotspot if no profile was saved. Restoration is best effort
   /// and reentrant; failures must not block cleanup.
-  Future<void> _releaseSoftAp() async {
+  Future<void> _releaseSoftAp({bool preserveApRestore = false}) async {
     final joined = _apRestoreValid;
     _apRestoreValid = false;
     final point = _apRestore;
-    _apRestore = null;
+    if (!preserveApRestore) {
+      _apRestore = null;
+    }
     if (!joined) return;
     try {
       await _apJoiner.restore(point);
@@ -1503,7 +1583,7 @@ class ProvisioningController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _stopScanTasks();
+    unawaited(_stopSources());
     _sweepTimer?.cancel();
     _sweepTimer = null;
     _cancelSelfCheckHold();

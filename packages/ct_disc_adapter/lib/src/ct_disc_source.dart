@@ -211,6 +211,8 @@ final class CtDiscDiscoverySource
   RawDatagramSocket? _socket;
   StreamSubscription<RawSocketEvent>? _socketSub;
   bool _starting = false;
+  bool _pendingRebind = false;
+  bool _stoppedDuringStart = false;
 
   /// NICs currently joined (diagnostics + NIC picker state).
   List<NicEndpoint> joinedNics = const <NicEndpoint>[];
@@ -230,31 +232,45 @@ final class CtDiscDiscoverySource
   Future<void> start() async {
     if (_socket != null || _starting) return;
     _starting = true;
+    _stoppedDuringStart = false;
+    var needsRebind = false;
     try {
       final nics = await _nicEnumerator(includeVirtual: _includeVirtual);
+      if (_stoppedDuringStart) return;
       final socket = await (_socketFactory?.call(
             nics.map((nic) => nic.interfaceName).toList(),
           ) ??
           _bindMulticast(nics));
+      if (_stoppedDuringStart) {
+        socket.close();
+        joinedNics = const <NicEndpoint>[];
+        _attributionNics = const <NicEndpoint>[];
+        return;
+      }
       _socket = socket;
       _attributionNics = nics;
       // Factory-injected sockets bypass _bindMulticast's bookkeeping;
       // there the injected pool is the join seam, so report it as-is.
       if (_socketFactory != null) joinedNics = nics;
-      _socketSub = socket.listen((event) {
-        if (event != RawSocketEvent.read) return;
-        final datagram = socket.receive();
-        if (datagram == null) return;
-        final observation = parseCtAnnounce(datagram.data);
-        if (observation == null) return;
-        _candidates.add(
-          ctDiscCandidateFromObservation(
-            observation,
-            interfaceName: _interfaceFor(datagram),
-            now: _now,
-          ),
-        );
-      });
+      _socketSub = socket.listen(
+        (event) {
+          if (event != RawSocketEvent.read) return;
+          final datagram = socket.receive();
+          if (datagram == null) return;
+          final observation = parseCtAnnounce(datagram.data);
+          if (observation == null) return;
+          _candidates.add(
+            ctDiscCandidateFromObservation(
+              observation,
+              interfaceName: _interfaceFor(datagram),
+              now: _now,
+            ),
+          );
+        },
+        // OS socket errors (e.g. Windows interface reset) must stay isolated
+        // instead of escaping as unhandled async errors.
+        onError: (Object _) {},
+      );
       // Solicit once per fresh start (§3.3): devices answer with an
       // immediate announce instead of waiting out their beacon interval.
       // Isolated so a refusing socket never tears down the listener.
@@ -263,19 +279,31 @@ final class CtDiscDiscoverySource
       } catch (_) {
         // Probe is an accelerator, never a precondition.
       }
+      needsRebind = _pendingRebind && !_stoppedDuringStart;
+      _pendingRebind = false;
     } catch (_) {
-      // Bind failures (no NIC, sockets unavailable) leave the channel
-      // silent; capability UI comes from the environment probe.
+      // Clear state and propagate bind failures so CompositeDiscoverySource
+      // surfaces the channel error and retries on the next scan.
       _socket = null;
       joinedNics = const <NicEndpoint>[];
       _attributionNics = const <NicEndpoint>[];
+      _pendingRebind = false;
+      rethrow;
     } finally {
       _starting = false;
+    }
+    if (needsRebind && _socket != null) {
+      await stop();
+      await start();
     }
   }
 
   @override
   Future<void> stop() async {
+    if (_starting) {
+      _stoppedDuringStart = true;
+      _pendingRebind = false;
+    }
     await _socketSub?.cancel();
     _socketSub = null;
     _socket?.close();
@@ -301,10 +329,15 @@ final class CtDiscDiscoverySource
   /// Widens or narrows the NIC pool. Same-flag calls are no-ops; a live
   /// channel rebinds on the new pool (candidates that only the old pool
   /// could see age out by TTL); a stopped channel just records the flag
-  /// for its next start.
+  /// for its next start; a starting channel schedules a rebind once startup
+  /// settles.
   Future<void> setIncludeVirtualNics(bool includeVirtual) async {
     if (_includeVirtual == includeVirtual) return;
     _includeVirtual = includeVirtual;
+    if (_starting) {
+      _pendingRebind = true;
+      return;
+    }
     if (_socket == null) return;
     await stop();
     await start();
@@ -323,6 +356,7 @@ final class CtDiscDiscoverySource
       InternetAddress.anyIPv4,
       kCtDiscPort,
       reuseAddress: true,
+      reusePort: !Platform.isWindows,
     );
     final group = InternetAddress(kCtDiscMulticastGroup);
     final joined = <NicEndpoint>[];

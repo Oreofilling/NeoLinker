@@ -19,6 +19,18 @@ import 'security_write_retry.dart';
 /// requestMtu reports the effective value.
 const int kCtProvTargetMtu = 247;
 
+/// Minimum ATT MTU permitted by Bluetooth LE.
+const int kMinBleMtu = 23;
+
+/// Bound for individual GATT read/write operations on an open channel.
+const Duration kCtProvIoTimeout = Duration(seconds: 10);
+
+/// Bound for MTU query and teardown disconnect/unsubscribe calls.
+const Duration kCtProvControlTimeout = Duration(seconds: 5);
+
+/// Clamps an OS-reported ATT MTU to the Bluetooth LE minimum of 23 bytes.
+int sanitizeBleMtu(int rawMtu) => rawMtu < kMinBleMtu ? kMinBleMtu : rawMtu;
+
 /// Both spellings of a 128-bit CT-Prov UUID as seen from universal_ble.
 ///
 /// Windows hands out GATT UUIDs as the GUID it reads off the wire: it lays a
@@ -30,7 +42,7 @@ const int kCtProvTargetMtu = 247;
 /// comparison reports the service as missing. Matching accepts either
 /// spelling; later operations reuse the string from the discovery table,
 /// which is what universal_ble expects.
-Set<String> _uuidSpellings(String canonical) {
+Set<String> ctUuidSpellings(String canonical) {
   final lower = canonical.toLowerCase();
   final hex = lower.replaceAll('-', '');
   if (hex.length != 32) {
@@ -84,11 +96,11 @@ final class ResolvedCtUuids {
 /// table under either UUID spelling. Returns null when the service is
 /// absent; a present service with missing characteristics throws.
 ResolvedCtUuids? resolveCtProvUuids(List<BleService> services) {
-  final serviceSpellings = _uuidSpellings(kCtProvServiceUuid);
+  final serviceSpellings = ctUuidSpellings(kCtProvServiceUuid);
   final expected = <String, Set<String>>{
-    'c2d': _uuidSpellings(kC2dCharacteristicUuid),
-    'd2c': _uuidSpellings(kD2cCharacteristicUuid),
-    'meta': _uuidSpellings(kMetaCharacteristicUuid),
+    'c2d': ctUuidSpellings(kC2dCharacteristicUuid),
+    'd2c': ctUuidSpellings(kD2cCharacteristicUuid),
+    'meta': ctUuidSpellings(kMetaCharacteristicUuid),
   };
   for (final service in services) {
     if (!serviceSpellings.contains(service.uuid.toLowerCase())) continue;
@@ -214,15 +226,23 @@ final class UniversalCtGattChannel implements CtGattChannel {
       );
       onStep?.call('open: D2C subscribed');
 
-      // Windows already negotiated MTU; query its effective value. If querying fails,
-      // send using the minimum MTU 23. The receiver accepts peer frames based on actual
-      // link MTU because it does not enforce nonfinal payload size.
+      // Windows already negotiated MTU; query its effective value. If querying fails
+      // or returns an invalid value (< 23), fall back to the minimum MTU 23.
       int mtu;
       try {
-        mtu = await UniversalBle.requestMtu(deviceId, targetMtu);
+        final mtuTimeout =
+            timeout < kCtProvControlTimeout ? timeout : kCtProvControlTimeout;
+        final negotiated = await UniversalBle.requestMtu(
+          deviceId,
+          targetMtu,
+        ).timeout(mtuTimeout);
+        mtu = sanitizeBleMtu(negotiated);
+        if (mtu != negotiated) {
+          onStep?.call('open: mtu=$negotiated invalid, clamped to $mtu');
+        }
       } catch (error) {
         onStep?.call('open: mtu query failed ($error), fallback 23');
-        mtu = 23;
+        mtu = kMinBleMtu;
       }
       onStep?.call('open: mtu=$mtu');
 
@@ -242,7 +262,7 @@ final class UniversalCtGattChannel implements CtGattChannel {
       return channel;
     } catch (_) {
       try {
-        await UniversalBle.disconnect(deviceId);
+        await UniversalBle.disconnect(deviceId).timeout(kCtProvControlTimeout);
       } catch (_) {
         // Rollback failures must not hide the original error.
       }
@@ -270,7 +290,7 @@ final class UniversalCtGattChannel implements CtGattChannel {
           _uuids.service,
           _uuids.c2d,
           value,
-        );
+        ).timeout(kCtProvIoTimeout);
       },
       retryOn: (error) =>
           error is UniversalBleException &&
@@ -305,6 +325,7 @@ final class UniversalCtGattChannel implements CtGattChannel {
       _deviceId,
       _uuids.service,
       _uuids.meta,
+      timeout: kCtProvIoTimeout,
     );
     return parseMeta(raw.toList());
   }
@@ -318,13 +339,13 @@ final class UniversalCtGattChannel implements CtGattChannel {
         _deviceId,
         _uuids.service,
         _uuids.d2c,
-      );
+      ).timeout(kCtProvControlTimeout);
     } catch (_) {
       // The peripheral may have disconnected already; cleanup remains idempotent.
     }
     await _mtuChanges.close();
     try {
-      await UniversalBle.disconnect(_deviceId);
+      await UniversalBle.disconnect(_deviceId).timeout(kCtProvControlTimeout);
     } catch (_) {
       // An already disconnected device is in the expected final state.
     }

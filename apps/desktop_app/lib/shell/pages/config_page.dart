@@ -124,11 +124,19 @@ class _ConfigPageState extends State<ConfigPage> {
 
   /// Keeps controllers aligned with drafts when values change outside text
   /// input (config.get prefill, scan-result pick). Only touches fields whose
-  /// text actually differs.
+  /// text actually differs, while preserving empty/unparseable port edits so
+  /// validation errors stay visible instead of snapping the box to '0'.
   void _syncControllers() {
     for (final entry in _textControllers.entries) {
       final parts = entry.key.split('.');
-      final text = _draftText(parts.first, parts.last);
+      final section = parts.first;
+      final field = parts.last;
+      final text = _draftText(section, field);
+      if (field == 'port' &&
+          text == '0' &&
+          int.tryParse(entry.value.text) == null) {
+        continue;
+      }
       if (entry.value.text != text) {
         entry.value.text = text;
       }
@@ -162,14 +170,14 @@ class _ConfigPageState extends State<ConfigPage> {
   void _onFieldChanged(String section, String field, Object? value) {
     final draft = controller.drafts[section];
     if (draft == null) return;
-    // Numeric text fields parse to int; an unparseable port keeps the last
-    // valid value (port is required), qos may go back to null.
+    // Numeric text fields parse to int. An empty or unparseable port writes 0
+    // (failing 1..65535 validation visibly) instead of silently retaining the
+    // stale previous port; qos is optional and returns to null.
     var effective = value;
     if (field == 'port' || field == 'qos') {
       if (value is String) {
         final parsed = int.tryParse(value);
-        if (field == 'port' && parsed == null) return;
-        effective = parsed;
+        effective = field == 'port' ? (parsed ?? 0) : parsed;
       }
     }
     controller.updateDraft(applyFieldValue(draft, field, effective));

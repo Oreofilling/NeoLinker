@@ -29,33 +29,71 @@ typedef QrRawScannerBuilder = Widget Function(
   void Function(String rawText) emit,
 );
 
-/// Production raw source: mobile_scanner's live preview. While the camera
-/// starts, and when it cannot be opened at all, the surface shows the same
-/// muted camera placeholder the Windows scanner uses.
+/// Forwards every non-empty raw barcode value in a multi-barcode frame so a
+/// packaging or serial barcode appearing first in the camera frame cannot mask
+/// the device's `ctdev://` QR code beside it.
+void emitCaptureBarcodes(
+  Iterable<String?> rawValues,
+  void Function(String rawText) emit,
+) {
+  for (final rawText in rawValues) {
+    if (rawText != null && rawText.isNotEmpty) {
+      emit(rawText);
+    }
+  }
+}
+
+/// Production raw source: mobile_scanner's live preview, restricted to QR codes
+/// and scanning every barcode in each frame. While the camera starts, and when
+/// it cannot be opened at all, the surface shows the same muted camera
+/// placeholder the Windows scanner uses.
 Widget macVisionScanner(
   BuildContext context,
   void Function(String rawText) emit,
-) {
-  final c = context.nl;
-  final l = AppLocalizations.of(context)!;
-  return MobileScanner(
-    onDetect: (capture) {
-      final barcodes = capture.barcodes;
-      if (barcodes.isEmpty) return;
-      final rawText = barcodes.first.rawValue;
-      if (rawText != null) emit(rawText);
-    },
-    placeholderBuilder: (context) =>
-        _cameraPlaceholder(c, Icons.videocam_outlined),
-    errorBuilder: (context, error) {
-      debugPrint('qr scanner: live camera failed: ${error.errorCode}');
-      return _cameraPlaceholder(
-        c,
-        Icons.videocam_off_outlined,
-        hint: l.qrCameraError,
-      );
-    },
+) => _MacVisionScanner(emit: emit);
+
+class _MacVisionScanner extends StatefulWidget {
+  const _MacVisionScanner({required this.emit});
+
+  final void Function(String rawText) emit;
+
+  @override
+  State<_MacVisionScanner> createState() => _MacVisionScannerState();
+}
+
+class _MacVisionScannerState extends State<_MacVisionScanner> {
+  late final MobileScannerController _controller = MobileScannerController(
+    formats: const [BarcodeFormat.qrCode],
   );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.nl;
+    final l = AppLocalizations.of(context)!;
+    return MobileScanner(
+      controller: _controller,
+      onDetect: (capture) => emitCaptureBarcodes(
+        capture.barcodes.map((barcode) => barcode.rawValue),
+        widget.emit,
+      ),
+      placeholderBuilder: (context) =>
+          _cameraPlaceholder(c, Icons.videocam_outlined),
+      errorBuilder: (context, error) {
+        debugPrint('qr scanner: live camera failed: ${error.errorCode}');
+        return _cameraPlaceholder(
+          c,
+          Icons.videocam_off_outlined,
+          hint: l.qrCameraError,
+        );
+      },
+    );
+  }
 }
 
 Widget _cameraPlaceholder(NLColors c, IconData icon, {String? hint}) {

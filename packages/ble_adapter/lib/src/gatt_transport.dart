@@ -24,8 +24,11 @@ final class CtProvGattTransport implements ProvTransport {
   final _pending = <int, Completer<ProvResponse>>{};
   final _events = StreamController<ProvEvent>.broadcast();
   final _frameErrors = StreamController<String>.broadcast();
+  Future<void>? _writeTail;
   int _ignoredResponses = 0;
   bool _closed = false;
+
+  static int _sanitizedMtu(int raw) => raw < 23 ? 23 : raw;
 
   /// Device-initiated events; protocol v2.0 defines only protocol.error.
   Stream<ProvEvent> get events => _events.stream;
@@ -43,12 +46,13 @@ final class CtProvGattTransport implements ProvTransport {
   /// Starts the pump once D2C subscription is established.
   void start() {
     if (_d2cSub != null) return;
+    _assembler = FragmentAssembler(mtu: _sanitizedMtu(_channel.mtu));
     _d2cSub = _channel.d2cFrames.listen(_onFrame);
     _mtuSub = _channel.mtuChanges.listen((newMtu) {
       if (_assembler.hasPartialAssembly) {
         _frameErrors.add('mtu_changed');
       }
-      _assembler = FragmentAssembler(mtu: newMtu);
+      _assembler = FragmentAssembler(mtu: _sanitizedMtu(newMtu));
     });
   }
 
@@ -94,30 +98,89 @@ final class CtProvGattTransport implements ProvTransport {
     }
     final completer = Completer<ProvResponse>();
     _pending[request.id] = completer;
-    try {
-      final frames = slicePacket(
-        mtu: _channel.mtu,
-        kind: ProvPacketKind.request,
-        messageId: _messageIds.next(),
-        jsonText: encodeRequest(
-          id: request.id,
-          op: request.opName,
-          data: request.data,
-        ),
-      );
-      for (final frame in frames) {
-        // A close mid-write (link lost) aborts the remaining fragments —
-        // the device drops the incomplete packet and the caller redelivers
-        // the whole config.set over a fresh link (idempotent overwrite).
-        if (_closed) break;
-        await _channel.writeC2d(frame);
+    final writeSlot = Completer<void>();
+    var writeAcquired = false;
+    // One overall round-trip timer spans write-lock wait, C2D writes, and the
+    // D2C response wait so a stalled write cannot hang past [timeout].
+    final timer = Timer(timeout, () {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          TimeoutException('request timed out', timeout),
+        );
       }
-      return await completer.future.timeout(timeout);
+      // If this request owns the wire and stalled inside writeC2d, release the
+      // write slot so retries or subsequent requests are not wedged forever.
+      if (writeAcquired && !writeSlot.isCompleted) {
+        if (identical(_writeTail, writeSlot.future)) {
+          _writeTail = null;
+        }
+        writeSlot.complete();
+      }
+    });
+    try {
+      unawaited(
+        _enqueueWrite(
+          writeSlot,
+          onAcquired: () => writeAcquired = true,
+          action: () async {
+            if (_closed || completer.isCompleted) return;
+            final frames = slicePacket(
+              mtu: _sanitizedMtu(_channel.mtu),
+              kind: ProvPacketKind.request,
+              messageId: _messageIds.next(),
+              jsonText: encodeRequest(
+                id: request.id,
+                op: request.opName,
+                data: request.data,
+              ),
+            );
+            for (final frame in frames) {
+              // A close mid-write (link lost) or timeout aborts the remaining
+              // fragments — the device drops the incomplete packet and the caller
+              // redelivers the whole config.set over a fresh link.
+              if (_closed || completer.isCompleted) break;
+              await _channel.writeC2d(frame);
+            }
+          },
+        ).catchError((Object error, StackTrace stackTrace) {
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        }),
+      );
+      return await completer.future;
     } finally {
+      timer.cancel();
       // A write can fail before timeout, for example after Windows removes the device.
       // Always remove pending IDs after writes, timeout, or normal response.
       if (identical(_pending[request.id], completer)) {
         _pending.remove(request.id);
+      }
+    }
+  }
+
+  /// Serializes multi-frame C2D writes across concurrent requests so fragments
+  /// from different message IDs never interleave on the wire. On the common
+  /// uncontended path [action] starts synchronously without extra microtasks.
+  Future<void> _enqueueWrite(
+    Completer<void> slot, {
+    required void Function() onAcquired,
+    required Future<void> Function() action,
+  }) async {
+    final previous = _writeTail;
+    _writeTail = slot.future;
+    try {
+      if (previous != null) {
+        await previous;
+      }
+      onAcquired();
+      await action();
+    } finally {
+      if (identical(_writeTail, slot.future)) {
+        _writeTail = null;
+      }
+      if (!slot.isCompleted) {
+        slot.complete();
       }
     }
   }
