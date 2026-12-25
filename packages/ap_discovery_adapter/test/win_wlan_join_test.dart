@@ -115,4 +115,24 @@ void main() {
       expect(point.ssid, 'NE101-P_BBC6DC');
     });
   });
+
+  group('selectWlanInterfaceIndex', () {
+    test('returns -1 when no interfaces exist', () {
+      expect(selectWlanInterfaceIndex(const []), -1);
+      expect(selectWlanInterfaceIndex(const [], wantedState: 1), -1);
+    });
+
+    test('finds the first interface matching wantedState across all adapters', () {
+      // Index 0 is not_ready (0) or disconnected (4), index 1 is connected (1).
+      expect(selectWlanInterfaceIndex(const [0, 1], wantedState: 1), 1);
+      expect(selectWlanInterfaceIndex(const [4, 1], wantedState: 1), 1);
+      expect(selectWlanInterfaceIndex(const [0, 4], wantedState: 1), -1);
+    });
+
+    test('without wantedState prefers connected, then ready, then index 0', () {
+      expect(selectWlanInterfaceIndex(const [0, 4, 1]), 2);
+      expect(selectWlanInterfaceIndex(const [0, 4]), 1);
+      expect(selectWlanInterfaceIndex(const [0, 0]), 0);
+    });
+  });
 }

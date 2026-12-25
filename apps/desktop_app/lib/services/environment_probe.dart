@@ -8,6 +8,7 @@
 /// reason.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,8 +56,10 @@ final class NetAdapterInfo {
   final String mediaType;
 }
 
-/// Parses kAdapterQuery JSON; returns null for invalid output.
+/// Parses kAdapterQuery JSON; returns an empty list for empty output (no
+/// physical adapters) and null for malformed JSON.
 List<NetAdapterInfo>? parseNetAdapters(String jsonText) {
+  if (jsonText.trim().isEmpty) return const <NetAdapterInfo>[];
   Object? decoded;
   try {
     decoded = jsonDecode(jsonText);
@@ -68,12 +71,15 @@ List<NetAdapterInfo>? parseNetAdapters(String jsonText) {
   return [
     for (final entry in entries.cast<Map>())
       NetAdapterInfo(
-        name: (entry['Name'] ?? '') as String,
-        status: (entry['Status'] ?? '') as String,
-        mediaType: (entry['PhysicalMediaType'] ?? '') as String,
+        name: _asText(entry['Name']),
+        status: _asText(entry['Status']),
+        mediaType: _asText(entry['PhysicalMediaType']),
       ),
   ];
 }
+
+String _asText(Object? value) =>
+    value == null ? '' : (value is String ? value : value.toString());
 
 /// Maps WLAN adapters to AP readiness. An enabled adapter can scan while disconnected.
 /// All disabled means limited and repairable; missing adapters or probe failure means
@@ -207,7 +213,7 @@ class DesktopEnvironmentProbe {
        // Keep the injected JSON enumeration contract used by fixtures; wrap it as an
        // adapter list. Default enumeration depends on the host.
        _enumerateAdapters = enumerateAdapters == null
-           ? _adaptersForHost
+           ? _hostAdapterEnumerator(legTimeout)
            : _adaptersFromJson(enumerateAdapters),
        // No host default for the location leg: widget tests inject the
        // other legs, and on a macOS host a real channel call never settles
@@ -307,11 +313,19 @@ class DesktopEnvironmentProbe {
 
   static Future<MacLocationStatus?> _noLocationStatus() async => null;
 
+  static Future<List<NetAdapterInfo>?> Function() _hostAdapterEnumerator(
+    Duration timeout,
+  ) {
+    return () => _adaptersForHost(timeout: timeout);
+  }
+
   /// Default adapter source: PowerShell on Windows, CoreWLAN on macOS. Other hosts
   /// return unknown so readiness reports probe failure.
-  static Future<List<NetAdapterInfo>?> _adaptersForHost() async {
+  static Future<List<NetAdapterInfo>?> _adaptersForHost({
+    required Duration timeout,
+  }) async {
     if (Platform.isWindows) {
-      final jsonText = await _queryAdaptersViaPowerShell();
+      final jsonText = await _queryAdaptersViaPowerShell(timeout: timeout);
       return jsonText == null ? null : parseNetAdapters(jsonText);
     }
     if (Platform.isMacOS) {
@@ -320,13 +334,34 @@ class DesktopEnvironmentProbe {
     return null;
   }
 
-  static Future<String?> _queryAdaptersViaPowerShell() async {
-    final result = await Process.run('powershell', [
+  static Future<String?> _queryAdaptersViaPowerShell({
+    required Duration timeout,
+  }) async {
+    final process = await Process.start('powershell', [
       '-NoProfile',
       '-Command',
       kAdapterQuery,
     ]);
-    if (result.exitCode != 0) return null;
-    return result.stdout as String;
+    final stdoutFuture = process.stdout.transform(utf8.decoder).join();
+    // Drain stderr concurrently so a verbose warning cannot fill the pipe and
+    // block the child before exit.
+    final stderrDrain = process.stderr.drain<void>();
+    try {
+      final exitCode = await process.exitCode.timeout(timeout);
+      final stdoutText = await stdoutFuture.timeout(timeout);
+      await stderrDrain.timeout(timeout);
+      if (exitCode != 0) return null;
+      return stdoutText;
+    } on TimeoutException {
+      process.kill();
+      unawaited(stdoutFuture.catchError((Object _) => ''));
+      unawaited(stderrDrain.catchError((Object _) {}));
+      return null;
+    } catch (_) {
+      process.kill();
+      unawaited(stdoutFuture.catchError((Object _) => ''));
+      unawaited(stderrDrain.catchError((Object _) {}));
+      return null;
+    }
   }
 }

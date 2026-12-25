@@ -32,8 +32,34 @@ const Duration _kGatewayPollInterval = Duration(milliseconds: 500);
 /// Per-attempt TCP connect timeout for the gateway probe.
 const Duration _kProbeTimeout = Duration(seconds: 1);
 
-// wlan_interface_state_connected (wlanapitypes.h).
+// wlan_interface_state_* values (wlanapitypes.h).
+const int kWlanInterfaceStateNotReady = 0;
 const int _kInterfaceStateConnected = 1;
+
+/// Picks the best WLAN interface index from a list of `wlan_interface_state_*`
+/// values returned by `WlanEnumInterfaces`.
+///
+/// When [wantedState] is supplied (e.g. capture looking for a connected
+/// adapter), returns the first interface in that state or `-1` when none match.
+/// Otherwise prefers a connected interface, then any ready interface
+/// (`state != not_ready`), falling back to index `0` so single/all-not-ready
+/// setups still surface the underlying driver error.
+int selectWlanInterfaceIndex(List<int> states, {int? wantedState}) {
+  if (states.isEmpty) return -1;
+  if (wantedState != null) {
+    for (var i = 0; i < states.length; i++) {
+      if (states[i] == wantedState) return i;
+    }
+    return -1;
+  }
+  for (var i = 0; i < states.length; i++) {
+    if (states[i] == _kInterfaceStateConnected) return i;
+  }
+  for (var i = 0; i < states.length; i++) {
+    if (states[i] != kWlanInterfaceStateNotReady) return i;
+  }
+  return 0;
+}
 
 // wlanapitypes.h WLAN_CONNECTION_MODE: profile=0, temporary_profile=1,
 // discovery_secure=2 (OS-reserved; an app call with a null BSSID list
@@ -352,15 +378,17 @@ final class WinWlanJoiner implements ApJoiner {
         data,
         valueType,
       );
-      if (rc != 0) return null;
-      final attrs = data.value.cast<WlanConnectionAttributes>().ref;
-      final link = WlanCurrentConnection(
-        state: attrs.state,
-        profileName: _fixedWideString(attrs.profileName),
-        ssid: _fixedSsid(attrs.ssidLength, attrs.ssid),
-      );
-      _freeMemory(data.value);
-      return link;
+      if (rc != 0 || data.value == nullptr) return null;
+      try {
+        final attrs = data.value.cast<WlanConnectionAttributes>().ref;
+        return WlanCurrentConnection(
+          state: attrs.state,
+          profileName: _fixedWideString(attrs.profileName),
+          ssid: _fixedSsid(attrs.ssidLength, attrs.ssid),
+        );
+      } finally {
+        _freeMemory(data.value);
+      }
     } finally {
       calloc
         ..free(dataSize)
@@ -369,12 +397,12 @@ final class WinWlanJoiner implements ApJoiner {
     }
   }
 
-  /// Opens the WLAN API, enumerates interfaces, and runs [action] with the
-  /// first interface's handle + GUID (single-WLAN machines are the norm;
-  /// the scanner merges all interfaces the same way). [wantedState]
-  /// pre-filters the interface state for capture callers (-1 accepts any).
-  /// Throws [ApJoinException] with [kJoinNoInterface] when no WLAN
-  /// interface exists; returns null when the state filter rejects it.
+  /// Opens the WLAN API, enumerates all interfaces, selects the best matching
+  /// adapter via [selectWlanInterfaceIndex], and runs [action] with its handle
+  /// and GUID. [wantedState] pre-filters the interface state for capture
+  /// callers (-1 accepts any). Throws [ApJoinException] with [kJoinNoInterface]
+  /// when no WLAN interface exists; returns null when the state filter matches
+  /// no interface.
   Future<T> _withFirstInterface<T>(
     int wantedState,
     FutureOr<T> Function(Pointer<Void>, Pointer<_JoinGuid>) action,
@@ -383,6 +411,7 @@ final class WinWlanJoiner implements ApJoiner {
     final handle = calloc<Pointer<Void>>();
     final interfaceList = calloc<Pointer<_JoinInterfaceInfoList>>();
     var handleOpen = false;
+    var interfaceListAllocated = false;
     try {
       if (_openHandle(2, nullptr, negotiated, handle) != 0) {
         throw const ApJoinException(kJoinNoInterface, 'WlanOpenHandle failed');
@@ -394,28 +423,41 @@ final class WinWlanJoiner implements ApJoiner {
           'WlanEnumInterfaces failed',
         );
       }
-      final list = interfaceList.value.ref;
-      if (list.numberOfItems == 0) {
-        _freeMemory(interfaceList.value.cast<Void>());
+      interfaceListAllocated = interfaceList.value != nullptr;
+      if (!interfaceListAllocated) {
         throw const ApJoinException(kJoinNoInterface, 'no WLAN interface');
       }
-      final infoPtr = Pointer<_JoinInterfaceInfo>.fromAddress(
-        interfaceList.value.address + _kListHeaderSize,
+      final list = interfaceList.value.ref;
+      final count = list.numberOfItems;
+      if (count == 0) {
+        throw const ApJoinException(kJoinNoInterface, 'no WLAN interface');
+      }
+      final ifBase = interfaceList.value.address + _kListHeaderSize;
+      final states = <int>[
+        for (var i = 0; i < count; i++)
+          Pointer<_JoinInterfaceInfo>.fromAddress(
+            ifBase + i * sizeOf<_JoinInterfaceInfo>(),
+          ).ref.state,
+      ];
+      final selectedIndex = selectWlanInterfaceIndex(
+        states,
+        wantedState: wantedState == _kAnyState ? null : wantedState,
       );
-      if (wantedState != _kAnyState && infoPtr.ref.state != wantedState) {
-        _freeMemory(interfaceList.value.cast<Void>());
+      if (selectedIndex < 0) {
         return null as T;
       }
+      final infoPtr = Pointer<_JoinInterfaceInfo>.fromAddress(
+        ifBase + selectedIndex * sizeOf<_JoinInterfaceInfo>(),
+      );
       // The GUID points into the interface-list memory: free it only after
       // the action completes (the action never holds the pointer past its
       // own return).
       final guid = infoPtr.cast<_JoinGuid>();
-      try {
-        return await action(handle.value, guid);
-      } finally {
+      return await action(handle.value, guid);
+    } finally {
+      if (interfaceListAllocated && interfaceList.value != nullptr) {
         _freeMemory(interfaceList.value.cast<Void>());
       }
-    } finally {
       if (handleOpen) {
         _closeHandle(handle.value, nullptr);
       }
