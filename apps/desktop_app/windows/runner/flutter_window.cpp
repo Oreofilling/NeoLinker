@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <charconv>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -54,19 +55,27 @@ void PostPairingReply(
   ::PostMessage(hwnd, kPairReplyMessage, 0, 0);
 }
 
-std::string DiagnosticLogPath() {
-  char temporary_directory[MAX_PATH + 1] = {};
+constexpr uintmax_t kMaxDiagnosticLogBytes = 512 * 1024;
+
+std::filesystem::path DiagnosticLogPath() {
+  wchar_t temporary_directory[MAX_PATH + 1] = {};
   const DWORD length =
-      GetTempPathA(static_cast<DWORD>(sizeof(temporary_directory)),
-                   temporary_directory);
-  if (length == 0 || length >= sizeof(temporary_directory)) {
-    return "neolinker_desktop.log";
+      GetTempPathW(static_cast<DWORD>(MAX_PATH + 1), temporary_directory);
+  if (length == 0 || length >= MAX_PATH + 1) {
+    return std::filesystem::path(L"neolinker_desktop.log");
   }
-  return std::string(temporary_directory, length) + "neolinker_desktop.log";
+  return std::filesystem::path(std::wstring(temporary_directory, length)) /
+         L"neolinker_desktop.log";
 }
 
 void AppendDiagnosticLog(const std::string& line) {
-  std::ofstream stream(DiagnosticLogPath(), std::ios::app);
+  const auto path = DiagnosticLogPath();
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(path, ec);
+  const auto mode = (!ec && size >= kMaxDiagnosticLogBytes)
+                        ? (std::ios::out | std::ios::trunc)
+                        : (std::ios::out | std::ios::app);
+  std::ofstream stream(path, mode);
   stream << line << '\n';
 }
 

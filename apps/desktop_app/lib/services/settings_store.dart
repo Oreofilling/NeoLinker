@@ -94,13 +94,25 @@ final class SettingsStore {
   }
 
   Future<void> _write(String dir, AppSettings settings) async {
+    File? tempFile;
     try {
       await Directory(dir).create(recursive: true);
-      await File.fromUri(
-        Directory(dir).uri.resolve('settings.json'),
-      ).writeAsString('${jsonEncode(settings.toJson())}\n');
+      final target = File.fromUri(Directory(dir).uri.resolve('settings.json'));
+      tempFile = File.fromUri(
+        Directory(dir).uri.resolve('settings.json.tmp'),
+      );
+      await tempFile.writeAsString(
+        '${jsonEncode(settings.toJson())}\n',
+        flush: true,
+      );
+      await tempFile.rename(target.path);
     } catch (_) {
       // Read-only profile or locked file: settings just don't persist.
+      try {
+        if (tempFile != null && await tempFile.exists()) {
+          await tempFile.delete();
+        }
+      } catch (_) {}
     }
   }
 }
