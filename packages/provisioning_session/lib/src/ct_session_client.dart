@@ -37,7 +37,14 @@ final class DeviceInfoResult {
         '${response.error?.codeName}: ${response.error?.message}',
       );
     }
-    if (response.opName != '${ProvOp.deviceInfoGet.wireName}.result') {
+    // Accept both firmware response naming conventions: full request op plus .result
+    // (device.info.get.result) and the protocol examples' shortened operation
+    // (device.info.result), matching CapabilitiesResult.
+    const acceptedOps = {
+      'device.info.result',
+      'device.info.get.result',
+    };
+    if (!acceptedOps.contains(response.opName)) {
       throw ProvSessionException('device_info_op', response.opName);
     }
     final data = response.data;
