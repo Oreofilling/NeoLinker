@@ -22,6 +22,7 @@ import 'dart:typed_data';
 import 'package:discovery_domain/discovery_domain.dart';
 
 import 'ct_announce.dart';
+import 'ct_set_network.dart';
 import 'nic_classifier.dart';
 
 /// Multicast group announced by NE301 firmware (ct_discover.h).
@@ -144,9 +145,12 @@ DiscoveryCandidate ctDiscCandidateFromObservation(
   DateTime Function()? now,
 }) {
   final seen = (now ?? DateTime.now)();
+  final sn = observation.serialNumber?.trim();
   return DiscoveryCandidate(
     candidateId: 'ctdisc:${observation.macSuffix}@$interfaceName',
     macSuffix: observation.macSuffix,
+    macAddress: observation.rawMac,
+    serialNumber: (sn != null && sn.isNotEmpty) ? sn : null,
     modelHint: observation.product,
     // The beacon's port field is loopback-bound on NE503 (platform-api
     // listens on 127.0.0.1:8080) and unreachable remotely; carry only the
@@ -173,12 +177,17 @@ final class CtDiscDiscoverySource
       RawDatagramSocket socket,
       List<NicEndpoint> joinedNics,
     )? probeSender,
+    Future<int> Function(
+      CtSetNetworkRequest request,
+      List<NicEndpoint> targetNics,
+    )? setNetworkSender,
     CtProbeSocketOpener? probeSocketOpener,
     bool includeVirtualNics = false,
     DateTime Function()? now,
   })  : _nicEnumerator = nicEnumerator ?? enumerateNicEndpoints,
         _socketFactory = socketFactory,
         _probeSender = probeSender,
+        _setNetworkSender = setNetworkSender,
         _probeSocketOpener = probeSocketOpener ?? openCtProbeSocket,
         _includeVirtual = includeVirtualNics,
         _now = now;
@@ -191,6 +200,10 @@ final class CtDiscDiscoverySource
     RawDatagramSocket socket,
     List<NicEndpoint> joinedNics,
   )? _probeSender;
+  final Future<int> Function(
+    CtSetNetworkRequest request,
+    List<NicEndpoint> targetNics,
+  )? _setNetworkSender;
 
   /// Opens the throwaway sockets the default probe sender sends through.
   final CtProbeSocketOpener _probeSocketOpener;
@@ -340,6 +353,27 @@ final class CtDiscDiscoverySource
     } catch (_) {
       // Same posture as the start-time probe: never fatal.
     }
+  }
+
+  /// Sends a `ct-set-network` multicast datagram across active NICs and follows
+  /// up with a `ct-probe` solicitation when the listener is running so updated
+  /// `ct-announce` beacons surface quickly.
+  Future<int> sendSetNetwork(CtSetNetworkRequest request) async {
+    request.encodePayload(); // Validate before touching network interfaces.
+    final targetNics = joinedNics.isNotEmpty
+        ? joinedNics
+        : await _nicEnumerator(includeVirtual: _includeVirtual);
+    final sentCount = _setNetworkSender != null
+        ? await _setNetworkSender(request, targetNics)
+        : await sendCtSetNetwork(
+            request,
+            targetNics,
+            openSocket: _probeSocketOpener,
+          );
+    if (_socket != null) {
+      await sendProbe();
+    }
+    return sentCount;
   }
 
   /// Whether the NIC pool includes VPN/virtual adapters (picker state).

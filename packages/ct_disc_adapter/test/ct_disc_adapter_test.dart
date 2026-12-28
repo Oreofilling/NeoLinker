@@ -142,6 +142,8 @@ void main() {
       );
       expect(candidate.candidateId, 'ctdisc:84C102@Ethernet');
       expect(candidate.macSuffix, '84C102');
+      expect(candidate.macAddress, 'aa:bb:cc:84:c1:02');
+      expect(candidate.serialNumber, 'NE301202610270001');
       expect(candidate.modelHint, 'NE301');
       // The beacon ip flows into the candidate host (LAN console entry);
       // the beacon port is deliberately NOT carried — devices report a
@@ -642,6 +644,251 @@ void main() {
   // can tell the user which channel is not scanning.
   test('CT-Disc source declares the CT-Disc channel', () {
     expect(CtDiscDiscoverySource().channel, DiscoveryChannel.ctDisc);
+  });
+
+  group('ct-set-network (v1.2.0 §3.4)', () {
+    test('serializes static IP request with all fields matching wire spec', () {
+      const request = CtSetNetworkRequest(
+        serialNumber: 'CT503-2026-00001',
+        macAddress: 'AA:BB:CC:DD:EE:FF',
+        mode: CtNetworkMode.staticIp,
+        ipAddress: '192.168.10.50',
+        subnetMask: '255.255.255.0',
+        gateway: '192.168.10.1',
+        dns1: '8.8.8.8',
+        dns2: '1.1.1.1',
+      );
+      expect(request.validate(), isEmpty);
+      expect(
+        jsonDecode(utf8.decode(request.encodePayload())),
+        {
+          'type': 'ct-set-network',
+          'sn': 'CT503-2026-00001',
+          'mac': 'aa:bb:cc:dd:ee:ff',
+          'interface': 'eth0',
+          'mode': 'static',
+          'ip_address': '192.168.10.50',
+          'subnet_mask': '255.255.255.0',
+          'gateway': '192.168.10.1',
+          'dns1': '8.8.8.8',
+          'dns2': '1.1.1.1',
+        },
+      );
+    });
+
+    test('serializes DHCP request without static IP fields', () {
+      const request = CtSetNetworkRequest(
+        serialNumber: 'CT503-2026-00001',
+        macAddress: 'aa:bb:cc:dd:ee:ff',
+        mode: CtNetworkMode.dhcp,
+        ipAddress: '192.168.10.50',
+        subnetMask: '255.255.255.0',
+      );
+      expect(request.validate(), isEmpty);
+      expect(
+        jsonDecode(utf8.decode(request.encodePayload())),
+        {
+          'type': 'ct-set-network',
+          'sn': 'CT503-2026-00001',
+          'mac': 'aa:bb:cc:dd:ee:ff',
+          'interface': 'eth0',
+          'mode': 'dhcp',
+        },
+      );
+    });
+
+    test('validates target identity, MAC, interface, IPv4, and subnet mask', () {
+      expect(
+        const CtSetNetworkRequest(mode: CtNetworkMode.dhcp).validate(),
+        contains(
+          const CtSetNetworkProblem(
+            CtSetNetworkField.target,
+            CtSetNetworkErrorCode.required,
+          ),
+        ),
+      );
+      expect(
+        const CtSetNetworkRequest(
+          macAddress: 'bad-mac',
+          interfaceName: 'eth 0',
+          mode: CtNetworkMode.staticIp,
+          ipAddress: '999.1.1.1',
+          subnetMask: '255.0.255.0',
+          gateway: '0.0.0.0',
+          dns1: 'not-an-ip',
+          dns2: '255.255.255.255',
+        ).validate(),
+        containsAll([
+          const CtSetNetworkProblem(
+            CtSetNetworkField.macAddress,
+            CtSetNetworkErrorCode.invalidFormat,
+          ),
+          const CtSetNetworkProblem(
+            CtSetNetworkField.interfaceName,
+            CtSetNetworkErrorCode.invalidFormat,
+          ),
+          const CtSetNetworkProblem(
+            CtSetNetworkField.ipAddress,
+            CtSetNetworkErrorCode.invalidFormat,
+          ),
+          const CtSetNetworkProblem(
+            CtSetNetworkField.subnetMask,
+            CtSetNetworkErrorCode.invalidFormat,
+          ),
+          const CtSetNetworkProblem(
+            CtSetNetworkField.gateway,
+            CtSetNetworkErrorCode.invalidFormat,
+          ),
+          const CtSetNetworkProblem(
+            CtSetNetworkField.dns1,
+            CtSetNetworkErrorCode.invalidFormat,
+          ),
+          const CtSetNetworkProblem(
+            CtSetNetworkField.dns2,
+            CtSetNetworkErrorCode.invalidFormat,
+          ),
+        ]),
+      );
+      expect(
+        const CtSetNetworkRequest(
+          serialNumber: 'CT503-001',
+          mode: CtNetworkMode.staticIp,
+        ).validate(),
+        containsAll([
+          const CtSetNetworkProblem(
+            CtSetNetworkField.ipAddress,
+            CtSetNetworkErrorCode.required,
+          ),
+          const CtSetNetworkProblem(
+            CtSetNetworkField.subnetMask,
+            CtSetNetworkErrorCode.required,
+          ),
+        ]),
+      );
+      expect(
+        () => const CtSetNetworkRequest(mode: CtNetworkMode.dhcp)
+            .encodePayload(),
+        throwsA(isA<CtSetNetworkException>()),
+      );
+    });
+
+    test('sendCtSetNetwork sends one datagram per unique NIC via throwaway socket',
+        () async {
+      final sockets = <_ProbeSocket>[];
+      final nics = [
+        NicEndpoint(
+          interfaceName: 'eth0',
+          address: InternetAddress('192.168.1.10'),
+          nicClass: NicClass.physical,
+        ),
+        NicEndpoint(
+          interfaceName: 'eth0', // duplicate interface name skipped
+          address: InternetAddress('192.168.1.11'),
+          nicClass: NicClass.physical,
+        ),
+        NicEndpoint(
+          interfaceName: 'eth1',
+          address: InternetAddress('10.0.0.10'),
+          nicClass: NicClass.physical,
+        ),
+      ];
+      const request = CtSetNetworkRequest(
+        serialNumber: 'CT503-001',
+        macAddress: 'aa:bb:cc:dd:ee:ff',
+        mode: CtNetworkMode.dhcp,
+      );
+
+      final count = await sendCtSetNetwork(
+        request,
+        nics,
+        openSocket: (nic) async {
+          if (nic.interfaceName == 'eth0') {
+            throw const SocketException('egress refused');
+          }
+          final sock = _ProbeSocket();
+          sockets.add(sock);
+          return sock;
+        },
+      );
+
+      expect(count, 1);
+      expect(sockets, hasLength(1));
+      final sock = sockets.single;
+      expect(sock.closed, isTrue);
+      expect(
+        sock.options.single.option,
+        ipMulticastIfFor(Platform.operatingSystem),
+      );
+      expect(sock.sends.single.$2.address, kCtDiscMulticastGroup);
+      expect(sock.sends.single.$3, kCtDiscPort);
+      expect(
+        jsonDecode(utf8.decode(sock.sends.single.$1)),
+        request.toJson(),
+      );
+    });
+
+    test('sendCtSetNetwork throws SocketException when no NIC can send',
+        () async {
+      const request = CtSetNetworkRequest(
+        macAddress: 'aa:bb:cc:dd:ee:ff',
+        mode: CtNetworkMode.dhcp,
+      );
+      await expectLater(
+        sendCtSetNetwork(request, const []),
+        throwsA(isA<SocketException>()),
+      );
+    });
+
+    test('CtDiscDiscoverySource.sendSetNetwork sends and triggers follow-up probe',
+        () async {
+      final listener = _CountingCloseSocket(
+        await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0),
+        () {},
+      );
+      final probeSockets = <_ProbeSocket>[];
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [
+          NicEndpoint(
+            interfaceName: 'eth0',
+            address: InternetAddress.loopbackIPv4,
+            nicClass: NicClass.physical,
+          ),
+        ],
+        socketFactory: (_) async => listener,
+        probeSocketOpener: (_) async {
+          final sock = _ProbeSocket();
+          probeSockets.add(sock);
+          return sock;
+        },
+      );
+      await source.start();
+      // Start fires one ct-probe.
+      expect(probeSockets, hasLength(1));
+
+      const request = CtSetNetworkRequest(
+        serialNumber: 'CT503-001',
+        macAddress: 'aa:bb:cc:dd:ee:ff',
+        mode: CtNetworkMode.staticIp,
+        ipAddress: '192.168.1.50',
+        subnetMask: '255.255.255.0',
+      );
+      final sent = await source.sendSetNetwork(request);
+      expect(sent, 1);
+      // Listener socket must never carry outbound sends.
+      expect(listener.sends, 0);
+      // Socket 1: start probe; Socket 2: ct-set-network; Socket 3: follow-up probe.
+      expect(probeSockets, hasLength(3));
+      expect(
+        jsonDecode(utf8.decode(probeSockets[1].sends.single.$1)),
+        request.toJson(),
+      );
+      expect(
+        utf8.decode(probeSockets[2].sends.single.$1),
+        kCtProbePayload,
+      );
+
+      await source.stop();
+    });
   });
 }
 

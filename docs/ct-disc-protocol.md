@@ -6,11 +6,14 @@
 **Client documentation reviewed**: 2026-12-03
 
 NeoLinker's current adapter listens for UDP multicast `ct-announce`
-datagrams and merges them with BLE/AP candidates by MAC suffix. It keeps
-IP/port metadata; the desktop NE503 action opens the HTTPS management
-console. This repository does not implement the MQTT discovery/management
-channel or every management command described by this broader protocol.
-See `packages/ct_disc_adapter` for the implemented discovery subset.
+datagrams, merges them with BLE/AP candidates by MAC suffix, and sends
+`ct-probe` and `ct-set-network` multicast commands across eligible NICs.
+It keeps IP, full MAC, and serial metadata; the desktop NE503 actions
+open the HTTPS management console or reconfigure device IP settings
+cross-subnet. This repository does not implement the MQTT
+discovery/management channel or every management command described by
+this broader protocol. See `packages/ct_disc_adapter` for the
+implemented subset.
 
 ---
 
