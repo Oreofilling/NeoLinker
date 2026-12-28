@@ -44,6 +44,7 @@ ProvisioningController wiredController(
   ProvTransport Function(Uri endpoint)? apTransportFactory,
   DeviceWebOpener? webPageOpener,
   WebConsoleBuilder? webConsoleBuilder,
+  Future<int> Function(CtSetNetworkRequest request)? ctDiscSetNetwork,
 }) => ProvisioningController(
   environmentProbe: readyProbe(),
   discoverySource: source,
@@ -56,6 +57,7 @@ ProvisioningController wiredController(
   apTransportFactory: apTransportFactory,
   webPageOpener: webPageOpener,
   webConsoleBuilder: webConsoleBuilder,
+  ctDiscSetNetwork: ctDiscSetNetwork,
   scanTimeout: scanTimeout,
   selfCheckHold: selfCheckHold,
 );
@@ -1868,6 +1870,395 @@ void main() {
         ),
         times[5],
       );
+    });
+  });
+
+  group('CT-Disc network settings dialog', () {
+    testWidgets('reconfigures cross-subnet NE503 from row action and surfaces updated IP',
+        (tester) async {
+      final source = ProbingFakeSource();
+      final device = FakeCtDevice();
+      final sentRequests = <CtSetNetworkRequest>[];
+      final controller = wiredController(
+        source,
+        device,
+        webConsoleBuilder: (url) => Text('embed-console:${url.host}'),
+        ctDiscSetNetwork: (request) async {
+          sentRequests.add(request);
+          return 1;
+        },
+      );
+      addTearDown(source.close);
+      addTearDown(device.close);
+      addTearDown(controller.dispose);
+
+      await pumpApp(tester, controller, hostProbe: (_, __) async => true);
+      await settle(tester);
+
+      source.emit(
+        DiscoveryCandidate(
+          candidateId: 'ctdisc:AABBCC@Ethernet',
+          macSuffix: 'AABBCC',
+          macAddress: 'aa:bb:cc:aa:bb:cc',
+          serialNumber: 'CT503-2026-00001',
+          modelHint: 'NE503',
+          host: '10.99.0.50',
+          channels: const {DiscoveryChannel.ctDisc},
+          provisionable: true,
+          busy: false,
+          lastSeen: DateTime.now(),
+        ),
+      );
+      await settle(tester);
+
+      expect(find.text(_zh.scanNetworkSettings), findsOneWidget);
+      await tester.tap(find.text(_zh.scanNetworkSettings));
+      await settle(tester);
+      expect(find.text(_zh.ctNetDialogTitle), findsOneWidget);
+
+      // Invalid IP shows inline validation error without sending.
+      await tester.enterText(find.byKey(const Key('ct-net-ip')), '999.1.1.1');
+      await tester.tap(find.byKey(const Key('ct-net-submit')));
+      await settle(tester);
+      expect(find.text(_zh.ctNetErrIpRequired), findsOneWidget);
+      expect(sentRequests, isEmpty);
+
+      // Enter valid static IP settings and submit.
+      await tester.enterText(
+        find.byKey(const Key('ct-net-ip')),
+        '192.168.1.120',
+      );
+      await tester.enterText(
+        find.byKey(const Key('ct-net-mask')),
+        '255.255.255.0',
+      );
+      await tester.enterText(
+        find.byKey(const Key('ct-net-gateway')),
+        '192.168.1.1',
+      );
+      await tester.enterText(find.byKey(const Key('ct-net-dns1')), '8.8.8.8');
+      final probesBefore = source.probeCount;
+      await tester.tap(find.byKey(const Key('ct-net-submit')));
+      await settle(tester);
+
+      expect(sentRequests, hasLength(1));
+      expect(sentRequests.single.toJson(), {
+        'type': 'ct-set-network',
+        'sn': 'CT503-2026-00001',
+        'mac': 'aa:bb:cc:aa:bb:cc',
+        'interface': 'eth0',
+        'mode': 'static',
+        'ip_address': '192.168.1.120',
+        'subnet_mask': '255.255.255.0',
+        'gateway': '192.168.1.1',
+        'dns1': '8.8.8.8',
+      });
+      expect(source.probeCount, greaterThan(probesBefore));
+      expect(find.text(_zh.ctNetSentTitle), findsOneWidget);
+
+      // Simulate device announcing its new IP; dialog offers direct Web Console open.
+      source.emit(
+        DiscoveryCandidate(
+          candidateId: 'ctdisc:AABBCC@Ethernet',
+          macSuffix: 'AABBCC',
+          macAddress: 'aa:bb:cc:aa:bb:cc',
+          serialNumber: 'CT503-2026-00001',
+          modelHint: 'NE503',
+          host: '192.168.1.120',
+          channels: const {DiscoveryChannel.ctDisc},
+          provisionable: true,
+          busy: false,
+          lastSeen: DateTime.now(),
+        ),
+      );
+      await settle(tester);
+      expect(find.text(_zh.ctNetUpdatedIp('192.168.1.120')), findsOneWidget);
+      await tester.tap(find.text(_zh.ctNetOpenConsole));
+      await settle(tester);
+      expect(find.text('embed-console:192.168.1.120'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.close));
+      await settle(tester);
+      await tester.tap(find.text(_zh.scanRescan));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(seconds: 21));
+      expect(controller.phase, SessionPhase.scanEmpty);
+    });
+
+    testWidgets('unreachable NE503 panel opens Network Settings and sends DHCP',
+        (tester) async {
+      final source = FakeSource();
+      final device = FakeCtDevice();
+      final sentRequests = <CtSetNetworkRequest>[];
+      final controller = wiredController(
+        source,
+        device,
+        ctDiscSetNetwork: (request) async {
+          sentRequests.add(request);
+          return 1;
+        },
+      );
+      addTearDown(source.close);
+      addTearDown(device.close);
+      addTearDown(controller.dispose);
+
+      await pumpApp(tester, controller, hostProbe: (_, __) async => false);
+      await settle(tester);
+
+      source.emit(
+        DiscoveryCandidate(
+          candidateId: 'ctdisc:AABBCC@Ethernet',
+          macSuffix: 'AABBCC',
+          macAddress: 'aa:bb:cc:aa:bb:cc',
+          serialNumber: 'CT503-2026-00002',
+          modelHint: 'NE503',
+          host: '10.99.0.51',
+          channels: const {DiscoveryChannel.ctDisc},
+          provisionable: true,
+          busy: false,
+          lastSeen: DateTime.now(),
+        ),
+      );
+      await settle(tester);
+
+      // Connect probes TCP/443 -> unreachable panel offers Network Settings button.
+      await tester.tap(find.text(_zh.scanSelect));
+      await settle(tester);
+      expect(find.text(_zh.webConsoleProbeTitle), findsOneWidget);
+      await tester.tap(find.text(_zh.scanNetworkSettings).last);
+      await settle(tester);
+      expect(find.text(_zh.ctNetDialogTitle), findsOneWidget);
+
+      // Switch to DHCP and send.
+      await tester.tap(find.byKey(const Key('ct-net-mode-dhcp')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('ct-net-submit')));
+      await settle(tester);
+
+      expect(sentRequests, hasLength(1));
+      expect(sentRequests.single.toJson(), {
+        'type': 'ct-set-network',
+        'sn': 'CT503-2026-00002',
+        'mac': 'aa:bb:cc:aa:bb:cc',
+        'interface': 'eth0',
+        'mode': 'dhcp',
+      });
+
+      await tester.tap(find.text(_zh.ctNetClose));
+      await settle(tester);
+      await tester.tap(find.text(_zh.scanRescan));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(seconds: 21));
+      expect(controller.phase, SessionPhase.scanEmpty);
+    });
+  });
+
+  group('multi-channel Web Console entry', () {
+    testWidgets('BLE + SoftAP merged row allows manual SoftAP Web Console without BLE lock-in',
+        (tester) async {
+      final source = FakeSource();
+      final device = FakeCtDevice(model: 'NE302');
+      final joiner = FakeApJoiner();
+      final openedUrls = <Uri>[];
+      final controller = wiredController(
+        source,
+        device,
+        apJoiner: joiner,
+        webPageOpener: (url) async {
+          openedUrls.add(url);
+          return true;
+        },
+      );
+      addTearDown(source.close);
+      addTearDown(device.close);
+      addTearDown(controller.dispose);
+
+      await pumpApp(tester, controller);
+      await settle(tester);
+
+      // Same NE302 discovered over BLE first, then SoftAP (merged by macSuffix).
+      source.emit(
+        sampleCandidate(
+          candidateId: 'ble:ne302-1',
+          macSuffix: 'AABBCC',
+          modelHint: 'NE302',
+        ),
+      );
+      source.emit(
+        DiscoveryCandidate(
+          candidateId: 'ap:NE302_AABBCC',
+          macSuffix: 'AABBCC',
+          modelHint: 'NE302',
+          apSsid: 'NE302_AABBCC',
+          channels: const {DiscoveryChannel.accessPoint},
+          provisionable: true,
+          busy: false,
+          lastSeen: DateTime.now(),
+        ),
+      );
+      await settle(tester);
+
+      expect(find.text(_zh.scanSelect), findsOneWidget);
+      expect(find.text(_zh.scanWebConsole), findsOneWidget);
+
+      // Tap Web Console -> SoftAP join consent names the merged AP SSID and joins SoftAP web mode.
+      await tester.tap(find.text(_zh.scanWebConsole));
+      await settle(tester);
+      expect(find.text(_zh.scanApDialogBody('NE302_AABBCC')), findsOneWidget);
+      await tester.tap(find.text(_zh.scanApDialogOpenWeb));
+      await settle(tester);
+
+      expect(controller.phase, SessionPhase.webBrowsing);
+      expect(joiner.joins, ['NE302_AABBCC']);
+      expect(openedUrls, [Uri.parse('http://192.168.10.10/')]);
+
+      await tester.tap(find.text(_zh.webHoldDisconnect));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 21));
+      expect(controller.phase, SessionPhase.scanEmpty);
+    });
+
+    testWidgets('BLE + SoftAP + CT-Disc row offers LAN HTTPS and SoftAP HTTP Web Console menu',
+        (tester) async {
+      final source = FakeSource();
+      final device = FakeCtDevice(model: 'NE302');
+      final joiner = FakeApJoiner();
+      final controller = wiredController(
+        source,
+        device,
+        apJoiner: joiner,
+        webConsoleBuilder: (url) => Text('embed-console:${url.scheme}:${url.host}'),
+      );
+      addTearDown(source.close);
+      addTearDown(device.close);
+      addTearDown(controller.dispose);
+
+      await pumpApp(tester, controller, hostProbe: (_, __) async => true);
+      await settle(tester);
+
+      source.emit(
+        sampleCandidate(
+          candidateId: 'ble:ne302-all',
+          macSuffix: '112233',
+          modelHint: 'NE302',
+        ),
+      );
+      source.emit(
+        DiscoveryCandidate(
+          candidateId: 'ap:NE302_112233',
+          macSuffix: '112233',
+          modelHint: 'NE302',
+          apSsid: 'NE302_112233',
+          channels: const {DiscoveryChannel.accessPoint},
+          provisionable: true,
+          busy: false,
+          lastSeen: DateTime.now(),
+        ),
+      );
+      source.emit(
+        DiscoveryCandidate(
+          candidateId: 'ctdisc:112233@eth0',
+          macSuffix: '112233',
+          macAddress: 'aa:bb:cc:11:22:33',
+          serialNumber: 'NE302-001',
+          modelHint: 'NE302',
+          host: '192.168.1.88',
+          channels: const {DiscoveryChannel.ctDisc},
+          provisionable: true,
+          busy: false,
+          lastSeen: DateTime.now(),
+        ),
+      );
+      await settle(tester);
+
+      // Open Web Console menu and choose LAN HTTPS console.
+      await tester.tap(find.byKey(const Key('row-web-console-ble:ne302-all')));
+      await settle(tester);
+      expect(find.text(_zh.scanWebConsoleLan), findsOneWidget);
+      expect(find.text(_zh.scanWebConsoleAp), findsOneWidget);
+
+      await tester.tap(find.text(_zh.scanWebConsoleLan));
+      await settle(tester);
+      expect(find.text('embed-console:https:192.168.1.88'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close));
+      await settle(tester);
+
+      // Open Web Console menu again and choose SoftAP HTTP console.
+      await tester.tap(find.byKey(const Key('row-web-console-ble:ne302-all')));
+      await settle(tester);
+      await tester.tap(find.text(_zh.scanWebConsoleAp));
+      await settle(tester);
+      await tester.tap(find.text(_zh.scanApDialogOpenWeb));
+      await settle(tester);
+      expect(controller.phase, SessionPhase.webBrowsing);
+      expect(joiner.joins, ['NE302_112233']);
+      expect(find.text('embed-console:http:192.168.10.10'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.close));
+      await settle(tester);
+      await tester.tap(find.text(_zh.webHoldDisconnect));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 21));
+      expect(controller.phase, SessionPhase.scanEmpty);
+    });
+
+    testWidgets('SoftAP + CT-Disc row without BLE lets user open LAN Web Console directly',
+        (tester) async {
+      final source = FakeSource();
+      final device = FakeCtDevice(model: 'NE301');
+      final joiner = FakeApJoiner();
+      final controller = wiredController(
+        source,
+        device,
+        apJoiner: joiner,
+        webConsoleBuilder: (url) => Text('embed-console:${url.host}'),
+      );
+      addTearDown(source.close);
+      addTearDown(device.close);
+      addTearDown(controller.dispose);
+
+      await pumpApp(tester, controller, hostProbe: (_, __) async => true);
+      await settle(tester);
+
+      source.emit(
+        DiscoveryCandidate(
+          candidateId: 'ap:NE301_445566',
+          macSuffix: '445566',
+          modelHint: 'NE301',
+          apSsid: 'NE301_445566',
+          channels: const {DiscoveryChannel.accessPoint},
+          provisionable: true,
+          busy: false,
+          lastSeen: DateTime.now(),
+        ),
+      );
+      source.emit(
+        DiscoveryCandidate(
+          candidateId: 'ctdisc:445566@eth0',
+          macSuffix: '445566',
+          macAddress: 'aa:bb:cc:44:55:66',
+          modelHint: 'NE301',
+          host: '192.168.1.77',
+          channels: const {DiscoveryChannel.ctDisc},
+          provisionable: true,
+          busy: false,
+          lastSeen: DateTime.now(),
+        ),
+      );
+      await settle(tester);
+
+      // Tapping Web Console opens LAN HTTPS directly without switching Wi-Fi.
+      await tester.tap(find.text(_zh.scanWebConsole));
+      await settle(tester);
+      expect(find.text('embed-console:192.168.1.77'), findsOneWidget);
+      expect(joiner.joins, isEmpty);
+
+      await tester.tap(find.byIcon(Icons.close));
+      await settle(tester);
+      await tester.tap(find.text(_zh.scanRescan));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(seconds: 21));
+      expect(controller.phase, SessionPhase.scanEmpty);
     });
   });
 }
