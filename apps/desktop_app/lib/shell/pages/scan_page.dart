@@ -14,8 +14,12 @@ import '../../services/environment_probe.dart';
 import '../../services/host_probe.dart';
 import '../../services/location_settings_opener.dart';
 import '../../services/wifi_settings_opener.dart';
+import '../widgets/ct_network_dialog.dart';
 import '../widgets/scan_radar.dart';
 import '../widgets/web_console_dialog.dart';
+
+/// Target channel chosen from the multi-channel Web Console dropdown menu.
+enum _WebConsoleTarget { lan, softAp }
 
 /// Pre-join dialog outcome for AP-only rows: cancel keeps the list, web
 /// joins and shows the device console in the connect page, configure runs
@@ -123,7 +127,50 @@ class _ScanPageState extends State<ScanPage> {
         onPressed: onPressed,
       );
 
-  /// Pre-join consent for AP-only rows (M5): joining the device hotspot
+  /// Whether [device] carries enough CT-Disc target identity (`mac` or `sn`)
+  /// to address a `ct-set-network` multicast command.
+  static bool _canConfigureCtDiscNetwork(DiscoveryCandidate device) =>
+      device.channels.contains(DiscoveryChannel.ctDisc) &&
+      ((device.macAddress?.isNotEmpty ?? false) ||
+          (device.serialNumber?.isNotEmpty ?? false));
+
+  Future<void> _selectBleCandidate(DiscoveryCandidate device) async {
+    if (_rowActionBusy) return;
+    _rowActionBusy = true;
+    try {
+      await controller.selectCandidate(
+        device,
+        channel: DiscoveryChannel.ble,
+      );
+    } finally {
+      _rowActionBusy = false;
+    }
+  }
+
+  /// Opens the cross-subnet CT-Disc network settings dialog; if the device
+  /// announces a new IP and the user clicks "Open Web Console", immediately
+  /// opens the LAN console for that updated candidate.
+  Future<void> _openNetworkSettings(
+    AppLocalizations l,
+    DiscoveryCandidate device,
+  ) async {
+    if (_rowActionBusy) return;
+    _rowActionBusy = true;
+    DiscoveryCandidate? openConsoleTarget;
+    try {
+      openConsoleTarget = await CtNetworkDialog.show(
+        context,
+        controller: controller,
+        device: device,
+      );
+    } finally {
+      _rowActionBusy = false;
+    }
+    if (!mounted || openConsoleTarget == null) return;
+    await _openLanConsole(l, openConsoleTarget);
+  }
+
+  /// Pre-join consent for AP rows (M5): joining the device hotspot
   /// disconnects the machine's current Wi-Fi, so the dialog names both
   /// networks and promises the automatic restore. Cancel keeps the list.
   /// The confirm side offers both AP interactions: the device web console
@@ -135,6 +182,7 @@ class _ScanPageState extends State<ScanPage> {
     try {
       final ssid =
           device.apSsid ??
+          controller.apSsidFor(device) ??
           apSsidFromCandidateId(device.candidateId) ??
           device.candidateId;
       final current = await controller.currentWifiSsid();
@@ -147,6 +195,7 @@ class _ScanPageState extends State<ScanPage> {
       await controller.selectCandidate(
         device,
         viaWeb: choice == _ApJoinChoice.web,
+        channel: DiscoveryChannel.accessPoint,
       );
     } finally {
       _rowActionBusy = false;
@@ -234,6 +283,7 @@ class _ScanPageState extends State<ScanPage> {
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
+                alignment: WrapAlignment.center,
                 children: [
                   NLButton(
                     label: l.webConsoleRetry,
@@ -245,6 +295,17 @@ class _ScanPageState extends State<ScanPage> {
                       unawaited(_openLanConsole(l, device));
                     },
                   ),
+                  if (_canConfigureCtDiscNetwork(device))
+                    NLButton(
+                      label: l.scanNetworkSettings,
+                      icon: Icons.settings_ethernet,
+                      variant: NLButtonVariant.secondary,
+                      size: NLButtonSize.sm,
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        unawaited(_openNetworkSettings(l, device));
+                      },
+                    ),
                   NLButton(
                     label: l.webHoldOpenBrowser,
                     icon: Icons.open_in_new,
@@ -1047,7 +1108,7 @@ class _ScanPageState extends State<ScanPage> {
                   ),
                 ),
                 SizedBox(
-                  width: 92,
+                  width: 88,
                   child: _headerDropdown(
                     c: c,
                     keyName: 'scan-channel-filter',
@@ -1067,9 +1128,9 @@ class _ScanPageState extends State<ScanPage> {
                   ),
                 ),
                 SizedBox(width: 120, child: _headText(c, l.tbSignalCol)),
-                SizedBox(width: 110, child: _headText(c, l.tbStatus)),
+                SizedBox(width: 96, child: _headText(c, l.tbStatus)),
                 Expanded(flex: 2, child: _headText(c, l.tbLastSeen)),
-                SizedBox(width: 84, child: _headText(c, l.tbAction)),
+                SizedBox(width: 204, child: _headText(c, l.tbAction)),
               ],
             ),
           ),
@@ -1115,17 +1176,18 @@ class _ScanPageState extends State<ScanPage> {
     required bool hovered,
   }) {
     final selectable = device.provisionable && !device.busy;
-    // M5: BLE rows connect straight through the GATT chain; AP-only rows
-    // go through the join dialog first (the machine's Wi-Fi moves — the
-    // user must know). CT-Disc-only rows have no provisioning transport
-    // yet, but when the beacon carried an address the row opens the
-    // device's LAN console directly (NE503 https entry).
-    final bleConnectable = device.channels.contains(DiscoveryChannel.ble);
-    final apConnectable =
-        !bleConnectable &&
-        device.channels.contains(DiscoveryChannel.accessPoint);
-    final lanConsoleCapable =
-        !bleConnectable && !apConnectable && device.host != null;
+    // M5: BLE remains the primary in-app provisioning path when present; AP
+    // goes through the hotspot join consent dialog; CT-Disc with a LAN host
+    // opens the HTTPS console directly. Merged multi-channel rows expose an
+    // explicit secondary Web Console entry (and CT-Disc rows expose Network
+    // Settings) so users are never locked into a single channel.
+    final hasBle = device.channels.contains(DiscoveryChannel.ble);
+    final hasAp = device.channels.contains(DiscoveryChannel.accessPoint);
+    final hasLanHost = device.host != null && device.host!.isNotEmpty;
+    final canConfigureNetwork = _canConfigureCtDiscNetwork(device);
+    final bleConnectable = hasBle;
+    final apConnectable = !hasBle && hasAp;
+    final lanConsoleCapable = !hasBle && !hasAp && hasLanHost;
     final age = DateTime.now().difference(device.lastSeen);
     final stale = age > controller.ttl;
     final focused =
@@ -1222,7 +1284,7 @@ class _ScanPageState extends State<ScanPage> {
                         ),
                       ),
                       SizedBox(
-                        width: 92,
+                        width: 88,
                         child: Wrap(
                           spacing: 4,
                           runSpacing: 4,
@@ -1250,17 +1312,21 @@ class _ScanPageState extends State<ScanPage> {
                                 children: [
                                   SignalBars(signal: signal),
                                   const SizedBox(width: 8),
-                                  Text(
-                                    l.scanSignal(signal),
-                                    style: NLType.mono.copyWith(
-                                      color: c.mutedForeground,
+                                  Flexible(
+                                    child: Text(
+                                      l.scanSignal(signal),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: NLType.mono.copyWith(
+                                        color: c.mutedForeground,
+                                      ),
                                     ),
                                   ),
                                 ],
                               ),
                       ),
                       SizedBox(
-                        width: 110,
+                        width: 96,
                         child: stale
                             ? NLBadge(
                                 label: l.scanStale,
@@ -1321,45 +1387,22 @@ class _ScanPageState extends State<ScanPage> {
                               ),
                       ),
                       SizedBox(
-                        width: 84,
+                        width: 204,
                         child: Align(
                           alignment: Alignment.centerRight,
-                          child: bleConnectable || apConnectable
-                              ? NLButton(
-                                  label: l.scanSelect,
-                                  size: NLButtonSize.sm,
-                                  variant: hovered
-                                      ? NLButtonVariant.primary
-                                      : NLButtonVariant.secondary,
-                                  onPressed: selectable
-                                      ? () => bleConnectable
-                                            ? controller.selectCandidate(device)
-                                            : _confirmApJoin(device)
-                                      : null,
-                                )
-                              : lanConsoleCapable
-                              // NE503 rows: no in-app transport yet, but the
-                              // beacon address opens the device's own https
-                              // console (embed seam, browser fallback). Same
-                              // connect verb as the other rows — the action
-                              // IS the connection for an always-reachable
-                              // LAN device.
-                              ? NLButton(
-                                  label: l.scanSelect,
-                                  size: NLButtonSize.sm,
-                                  variant: hovered
-                                      ? NLButtonVariant.primary
-                                      : NLButtonVariant.secondary,
-                                  onPressed: selectable
-                                      ? () => _openLanConsole(l, device)
-                                      : null,
-                                )
-                              : Text(
-                                  l.scanChannelPending,
-                                  style: NLType.aux.copyWith(
-                                    color: c.mutedForeground,
-                                  ),
-                                ),
+                          child: _rowActions(
+                            c,
+                            l,
+                            device,
+                            hovered: hovered,
+                            selectable: selectable,
+                            bleConnectable: bleConnectable,
+                            apConnectable: apConnectable,
+                            lanConsoleCapable: lanConsoleCapable,
+                            hasAp: hasAp,
+                            hasLanHost: hasLanHost,
+                            canConfigureNetwork: canConfigureNetwork,
+                          ),
                         ),
                       ),
                     ],
@@ -1369,6 +1412,205 @@ class _ScanPageState extends State<ScanPage> {
             ),
             Divider(height: 1, thickness: 1, color: c.border),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Builds primary and secondary row actions for [device].
+  Widget _rowActions(
+    NLColors c,
+    AppLocalizations l,
+    DiscoveryCandidate device, {
+    required bool hovered,
+    required bool selectable,
+    required bool bleConnectable,
+    required bool apConnectable,
+    required bool lanConsoleCapable,
+    required bool hasAp,
+    required bool hasLanHost,
+    required bool canConfigureNetwork,
+  }) {
+    final actions = <Widget>[];
+
+    // Secondary Web Console entry when primary connect uses BLE (with LAN
+    // and/or SoftAP also present) or SoftAP (with LAN also present).
+    if (bleConnectable && hasLanHost && hasAp) {
+      actions.add(
+        _webConsoleMenuButton(
+          c,
+          l,
+          device,
+          enabled: selectable,
+        ),
+      );
+    } else if (bleConnectable && hasLanHost) {
+      actions.add(
+        NLButton(
+          key: ValueKey('row-web-console-${device.candidateId}'),
+          label: l.scanWebConsole,
+          variant: NLButtonVariant.ghost,
+          size: NLButtonSize.xs,
+          onPressed: selectable ? () => _openLanConsole(l, device) : null,
+        ),
+      );
+    } else if (bleConnectable && hasAp) {
+      actions.add(
+        NLButton(
+          key: ValueKey('row-web-console-${device.candidateId}'),
+          label: l.scanWebConsole,
+          variant: NLButtonVariant.ghost,
+          size: NLButtonSize.xs,
+          onPressed: selectable ? () => _confirmApJoin(device) : null,
+        ),
+      );
+    } else if (apConnectable && hasLanHost) {
+      actions.add(
+        NLButton(
+          key: ValueKey('row-web-console-${device.candidateId}'),
+          label: l.scanWebConsole,
+          variant: NLButtonVariant.ghost,
+          size: NLButtonSize.xs,
+          onPressed: selectable ? () => _openLanConsole(l, device) : null,
+        ),
+      );
+    }
+
+    // CT-Disc cross-subnet network configuration entry.
+    if (canConfigureNetwork) {
+      actions.add(
+        NLButton(
+          key: ValueKey('row-network-${device.candidateId}'),
+          label: l.scanNetworkSettings,
+          variant: NLButtonVariant.ghost,
+          size: NLButtonSize.xs,
+          onPressed: () => _openNetworkSettings(l, device),
+        ),
+      );
+    }
+
+    // Primary connect action.
+    if (bleConnectable || apConnectable) {
+      actions.add(
+        NLButton(
+          label: l.scanSelect,
+          size: NLButtonSize.sm,
+          variant: hovered
+              ? NLButtonVariant.primary
+              : NLButtonVariant.secondary,
+          onPressed: selectable
+              ? () => bleConnectable
+                    ? _selectBleCandidate(device)
+                    : _confirmApJoin(device)
+              : null,
+        ),
+      );
+    } else if (lanConsoleCapable) {
+      actions.add(
+        NLButton(
+          label: l.scanSelect,
+          size: NLButtonSize.sm,
+          variant: hovered
+              ? NLButtonVariant.primary
+              : NLButtonVariant.secondary,
+          onPressed: selectable ? () => _openLanConsole(l, device) : null,
+        ),
+      );
+    }
+
+    if (actions.isEmpty) {
+      return Text(
+        l.scanChannelPending,
+        style: NLType.aux.copyWith(color: c.mutedForeground),
+      );
+    }
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: actions,
+    );
+  }
+
+  /// Compact menu button for rows that have BLE plus both LAN and SoftAP Web
+  /// Console channels, allowing the user to pick HTTPS LAN or HTTP SoftAP.
+  Widget _webConsoleMenuButton(
+    NLColors c,
+    AppLocalizations l,
+    DiscoveryCandidate device, {
+    required bool enabled,
+  }) {
+    final fg = enabled
+        ? c.mutedForeground
+        : c.mutedForeground.withValues(alpha: 0.45);
+    return Theme(
+      data: Theme.of(context).copyWith(
+        popupMenuTheme: PopupMenuThemeData(
+          color: c.card,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(NLRadii.radiusMd),
+            side: BorderSide(color: c.border),
+          ),
+        ),
+      ),
+      child: PopupMenuButton<_WebConsoleTarget>(
+        key: ValueKey('row-web-console-${device.candidateId}'),
+        enabled: enabled,
+        padding: EdgeInsets.zero,
+        tooltip: l.scanWebConsole,
+        position: PopupMenuPosition.under,
+        onSelected: (target) {
+          switch (target) {
+            case _WebConsoleTarget.lan:
+              unawaited(_openLanConsole(l, device));
+            case _WebConsoleTarget.softAp:
+              unawaited(_confirmApJoin(device));
+          }
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem<_WebConsoleTarget>(
+            key: const ValueKey('web-console-option-lan'),
+            value: _WebConsoleTarget.lan,
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              l.scanWebConsoleLan,
+              style: NLType.aux.copyWith(color: c.foreground),
+            ),
+          ),
+          PopupMenuItem<_WebConsoleTarget>(
+            key: const ValueKey('web-console-option-ap'),
+            value: _WebConsoleTarget.softAp,
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              l.scanWebConsoleAp,
+              style: NLType.aux.copyWith(color: c.foreground),
+            ),
+          ),
+        ],
+        child: Container(
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                l.scanWebConsole,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(Icons.expand_more, size: 14, color: fg),
+            ],
+          ),
         ),
       ),
     );

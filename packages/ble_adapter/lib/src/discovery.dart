@@ -25,11 +25,13 @@ const List<int> kCtProvServiceUuidLe = [
 ];
 
 /// Known model_code names; unknown models remain accepted with no mapped name.
-/// 0x04 is left unassigned (reserved) while NE302 firmware broadcasts 0x05.
+/// Follows firmware CT_PROV_MODEL_CODE assignments (0x03=NE503, 0x04=EK410,
+/// 0x05=NE302).
 const Map<int, String> kModelCodeNames = {
   0x01: 'NE101',
   0x02: 'NE301',
-  0x03: 'EK410',
+  0x03: 'NE503',
+  0x04: 'EK410',
   0x05: 'NE302',
 };
 

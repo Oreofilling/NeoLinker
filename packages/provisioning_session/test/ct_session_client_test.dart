@@ -14,6 +14,7 @@ final class FakeCtDevice implements CtGattChannel {
     this.serialNumber = 'NL24Q4001234',
     this.model = 'NE301',
     this.firmware = 'v0.3.2-dev',
+    this.deviceInfoResultOp = 'device.info.get.result',
     this.rejectDeviceInfo = false,
     this.rejectConfigSet,
     this.supportsConfigGet = true,
@@ -25,6 +26,7 @@ final class FakeCtDevice implements CtGattChannel {
   final String serialNumber;
   final String model;
   final String firmware;
+  final String deviceInfoResultOp;
   final StreamController<int> _mtuChanges = StreamController<int>.broadcast();
 
   /// Overrides config.set with a specified error code, such as FIELD_NOT_SUPPORTED.
@@ -82,7 +84,7 @@ final class FakeCtDevice implements CtGattChannel {
     if (envelope.opName == ProvOp.deviceInfoGet.wireName && !rejectDeviceInfo) {
       responseJson = encodeResponse(
         id: envelope.id,
-        op: '${ProvOp.deviceInfoGet.wireName}.result',
+        op: deviceInfoResultOp,
         ok: true,
         data: <String, Object?>{
           'device_name': deviceName,
@@ -281,6 +283,76 @@ void main() {
 
     expect(info.deviceName, 'NE301-AABBCC');
     expect(device.responseFrames, 1);
+  });
+
+  test('device.info.get accepts shortened device.info.result opName', () async {
+    final device = FakeCtDevice(
+      mtu: 247,
+      deviceInfoResultOp: 'device.info.result',
+    );
+    final client = CtSessionClient(device);
+    addTearDown(client.dispose);
+    addTearDown(device.close);
+
+    await client.open();
+    final info = await client.fetchDeviceInfo();
+
+    expect(info.deviceName, 'NE301-AABBCC');
+    expect(info.model, 'NE301');
+    expect(info.protocolVersion, 1);
+  });
+
+  test('DeviceInfoResult validates opName against both accepted forms', () {
+    const validData = {
+      'device_name': 'NE301-AABBCC',
+      'serial_number': 'NL24Q4001234',
+      'model': 'NE301',
+      'firmware': '1.0.0',
+      'power': ['battery'],
+      'protocol_version': 1,
+    };
+
+    expect(
+      DeviceInfoResult.fromResponse(
+        const ProvResponse(
+          id: 1,
+          opName: 'device.info.get.result',
+          ok: true,
+          data: validData,
+        ),
+      ).model,
+      'NE301',
+    );
+    expect(
+      DeviceInfoResult.fromResponse(
+        const ProvResponse(
+          id: 1,
+          opName: 'device.info.result',
+          ok: true,
+          data: validData,
+        ),
+      ).model,
+      'NE301',
+    );
+    expect(
+      () => DeviceInfoResult.fromResponse(
+        const ProvResponse(
+          id: 1,
+          opName: 'communication.capabilities.result',
+          ok: true,
+          data: validData,
+        ),
+      ),
+      throwsA(
+        isA<ProvSessionException>()
+            .having((error) => error.reason, 'reason', 'device_info_op')
+            .having(
+              (error) => error.message,
+              'message',
+              'communication.capabilities.result',
+            ),
+      ),
+    );
   });
 
   test('capabilities roundtrip resolves sections and current network',

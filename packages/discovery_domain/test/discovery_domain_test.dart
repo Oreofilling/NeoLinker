@@ -129,6 +129,43 @@ void main() {
       expect(registry.snapshot.single.host, '192.168.93.99');
     });
 
+    test('macAddress and serialNumber pass through across channel merges', () {
+      final registry = DiscoveryRegistry();
+      registry.absorb(bleCandidate('A1B2C3', candidateId: 'ble:1'));
+      registry.absorb(
+        DiscoveryCandidate(
+          candidateId: 'ctdisc:A1B2C3@eth0',
+          macSuffix: 'A1B2C3',
+          macAddress: 'aa:bb:cc:a1:b2:c3',
+          serialNumber: 'CT503-2026-00001',
+          modelHint: 'NE503',
+          host: '192.168.93.72',
+          channels: const {DiscoveryChannel.ctDisc},
+          provisionable: true,
+          busy: false,
+          lastSeen: t0.add(const Duration(seconds: 2)),
+        ),
+      );
+      // Subsequent BLE sighting without full MAC/SN must keep CT-Disc identity.
+      registry.absorb(
+        bleCandidate(
+          'A1B2C3',
+          candidateId: 'ble:1',
+          lastSeen: t0.add(const Duration(seconds: 4)),
+        ),
+      );
+
+      final merged = registry.snapshot.single;
+      expect(merged.candidateId, 'ble:1');
+      expect(merged.macAddress, 'aa:bb:cc:a1:b2:c3');
+      expect(merged.serialNumber, 'CT503-2026-00001');
+      expect(merged.host, '192.168.93.72');
+      expect(
+        merged.channels,
+        const {DiscoveryChannel.ble, DiscoveryChannel.ctDisc},
+      );
+    });
+
     test('updates emits each merged candidate', () async {
       final registry = DiscoveryRegistry();
       // Subscribe before publishing; async broadcast events are lost to later

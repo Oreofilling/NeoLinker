@@ -44,6 +44,7 @@ class ProvisioningController extends ChangeNotifier {
     ProvTransport Function(Uri endpoint)? apTransportFactory,
     DeviceWebOpener? webPageOpener,
     WebConsoleBuilder? webConsoleBuilder,
+    Future<int> Function(CtSetNetworkRequest request)? ctDiscSetNetwork,
     this.scanTimeout = const Duration(seconds: 20),
     this.ttl = const Duration(seconds: 12),
     this.selfCheckHold = const Duration(seconds: 5),
@@ -83,7 +84,8 @@ class ProvisioningController extends ChangeNotifier {
        // deliberately null (browser fallback): the production builder is
        // wired at app assembly (app.dart) so widget tests never touch a
        // real WebView2 — the suite also runs on the Windows host.
-       _webConsole = webConsoleBuilder {
+       _webConsole = webConsoleBuilder,
+       _ctDiscSetNetwork = ctDiscSetNetwork {
     _machine = ProvisioningMachine(
       onStopSources: _stopSources,
       onReleaseLink: _releaseLink,
@@ -135,6 +137,9 @@ class ProvisioningController extends ChangeNotifier {
   /// Embedded console seam (web mode); null = browser behavior.
   final WebConsoleBuilder? _webConsole;
 
+  /// Test injection for CT-Disc `ct-set-network` delivery.
+  final Future<int> Function(CtSetNetworkRequest request)? _ctDiscSetNetwork;
+
   late final ProvisioningMachine _machine;
   late final StreamSubscription<SessionPhase> _phaseSub;
   late final StreamSubscription<SessionProblem> _problemSub;
@@ -163,6 +168,10 @@ class ProvisioningController extends ChangeNotifier {
   /// [selectCandidate] call; kept across a connect retry so the failed
   /// mode is what gets retried.
   bool _webMode = false;
+
+  /// Explicit transport channel requested for [selectedCandidate], preserved
+  /// across retry and reconnect so multi-channel rows honor manual selection.
+  DiscoveryChannel? _selectedChannel;
 
   /// Device console page opened in web mode (gateway root), for the hold
   /// panel display and the reopen action; null outside web mode.
@@ -299,6 +308,32 @@ class ProvisioningController extends ChangeNotifier {
     await source.setIncludeVirtualNics(includeVirtual);
     _notify();
   }
+
+  /// Sends a CT-Disc `ct-set-network` multicast command across eligible NICs
+  /// and triggers a `ct-probe` solicitation so updated `ct-announce` beacons
+  /// refresh the candidate list quickly.
+  Future<int> configureCtDiscNetwork(CtSetNetworkRequest request) async {
+    final custom = _ctDiscSetNetwork;
+    if (custom != null) {
+      request.encodePayload();
+      final sent = await custom(request);
+      await _fireProbeCapableSources();
+      return sent;
+    }
+    final source = _ctDiscSource;
+    if (source != null) {
+      return source.sendSetNetwork(request);
+    }
+    final nics = await enumerateNicEndpoints();
+    final sent = await sendCtSetNetwork(request, nics);
+    await _fireProbeCapableSources();
+    return sent;
+  }
+
+  /// Resolves the observed SoftAP SSID for [candidate], including merged
+  /// candidates whose initial [DiscoveryCandidate.candidateId] came from BLE
+  /// or CT-Disc.
+  String? apSsidFor(DiscoveryCandidate candidate) => _resolveApSsid(candidate);
 
   /// Machine phase -> flow page id (the shell switches its workspace on
   /// this; v6 interaction: scan/results share one page, capabilities and
@@ -452,16 +487,19 @@ class ProvisioningController extends ChangeNotifier {
 
   /// Selects a candidate and runs pairing, channel setup, session setup, and capability
   /// reads. For softAP, [viaWeb] opens the device page after joining and holds the link
-  /// without a CT-Prov session.
+  /// without a CT-Prov session. Pass [channel] (or [viaWeb]: true) to explicitly target
+  /// SoftAP on a multi-channel merged candidate that also advertises BLE.
   Future<void> selectCandidate(
     DiscoveryCandidate candidate, {
     bool viaWeb = false,
+    DiscoveryChannel? channel,
   }) async {
     if (_machine.phase != SessionPhase.resultsAvailable) return;
     selectedCandidate = candidate;
     deviceInfo = null;
     capabilities = null;
     _webMode = viaWeb;
+    _selectedChannel = channel;
     webPageUrl = null;
     webPageOpened = false;
     connectSteps.clear();
@@ -478,12 +516,19 @@ class ProvisioningController extends ChangeNotifier {
       _notify();
     }
 
-    // Channel guard: BLE and softAP carry connect chains; a CT-Disc-only
-    // row must fail with a stable reason instead of a misleading attempt
-    // (its transport is a separate protocol face, still future work).
-    final viaBle = candidate.channels.contains(DiscoveryChannel.ble);
-    final viaAp =
-        !viaBle && candidate.channels.contains(DiscoveryChannel.accessPoint);
+    // Channel guard: explicit SoftAP selection or web mode routes through AP
+    // even when BLE is also present on a merged candidate; default precedence
+    // remains BLE > SoftAP. CT-Disc-only rows fail with a stable reason.
+    final preferAp =
+        _selectedChannel == DiscoveryChannel.accessPoint || _webMode;
+    final viaAp = preferAp
+        ? candidate.channels.contains(DiscoveryChannel.accessPoint)
+        : !candidate.channels.contains(DiscoveryChannel.ble) &&
+            candidate.channels.contains(DiscoveryChannel.accessPoint);
+    final viaBle = !viaAp &&
+        (_selectedChannel == null ||
+            _selectedChannel == DiscoveryChannel.ble) &&
+        candidate.channels.contains(DiscoveryChannel.ble);
     if (!viaBle && !viaAp) {
       if (_machine.phase == SessionPhase.connecting) {
         await _machine.failConnection('channel_unsupported', null);
@@ -687,7 +732,11 @@ class ProvisioningController extends ChangeNotifier {
       return;
     }
     _machine.switchCandidate();
-    await selectCandidate(candidate, viaWeb: _webMode);
+    await selectCandidate(
+      candidate,
+      viaWeb: _webMode,
+      channel: _selectedChannel,
+    );
   }
 
   // ---- web mode (held softAP link + device console) ----
@@ -784,10 +833,13 @@ class ProvisioningController extends ChangeNotifier {
     linkReconnectFailed = false;
     _notify();
     try {
-      // Rebuild by channel: pairing/GATT for BLE, hotspot join for softAP. Reuse the
-      // original Wi-Fi restore point; the current radio state is not the restore
-      // target.
-      if (candidate.channels.contains(DiscoveryChannel.ble)) {
+      // Rebuild by channel: honor the active channel selection for merged
+      // candidates so SoftAP sessions do not jump back to BLE on reconnect.
+      final reconnectViaBle = _selectedChannel == DiscoveryChannel.ble ||
+          (_selectedChannel == null &&
+              !_webMode &&
+              candidate.channels.contains(DiscoveryChannel.ble));
+      if (reconnectViaBle) {
         final deviceId =
             _bleDeviceIds[_mergeKeyOf(candidate)] ?? candidate.candidateId;
         await _pair(deviceId);

@@ -5,4 +5,5 @@ library;
 
 export 'src/ct_announce.dart';
 export 'src/ct_disc_source.dart';
+export 'src/ct_set_network.dart';
 export 'src/nic_classifier.dart';

@@ -197,10 +197,11 @@ void main() {
       );
     });
 
-    test('APN length is 1-64 bytes', () {
+    test('APN, username, and password enforce firmware N-1 buffer caps', () {
+      // Firmware stores apn[32], username[64], password[64] with 1B NUL.
       expect(
         validateSection(
-          CellularSection(apn: 'a' * 65),
+          CellularSection(apn: 'a' * 32),
           declaredFields: const ['apn'],
         ),
         contains(
@@ -211,8 +212,44 @@ void main() {
       );
       expect(
         validateSection(
-          CellularSection(apn: 'a' * 64),
+          CellularSection(apn: 'a' * 31),
           declaredFields: const ['apn'],
+        ),
+        isEmpty,
+      );
+      expect(
+        validateSection(
+          CellularSection(apn: 'cmiot.iot', username: 'u' * 64),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'username' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+      expect(
+        validateSection(
+          CellularSection(apn: 'cmiot.iot', username: 'u' * 63),
+          declaredFields: declared,
+        ),
+        isEmpty,
+      );
+      expect(
+        validateSection(
+          CellularSection(apn: 'cmiot.iot', password: 'p' * 64),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'password' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+      expect(
+        validateSection(
+          CellularSection(apn: 'cmiot.iot', password: 'p' * 63),
+          declaredFields: declared,
         ),
         isEmpty,
       );
@@ -249,6 +286,25 @@ void main() {
                 p.code == FieldProblemCode.invalidFormat,
           ),
         ),
+      );
+      // Firmware stores halow_ssid[32] (31 bytes + NUL).
+      expect(
+        validateSection(
+          HalowSection(ssid: 'h' * 32, password: 'x8charss'),
+          declaredFields: const ['ssid', 'password'],
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'ssid' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+      expect(
+        validateSection(
+          HalowSection(ssid: 'h' * 31, password: 'x8charss'),
+          declaredFields: const ['ssid', 'password'],
+        ),
+        isEmpty,
       );
     });
 
@@ -447,15 +503,84 @@ void main() {
         ),
       );
 
-      // Nonempty host is still checked for byte length when disabled.
+      // Nonempty host is still checked for byte length when disabled (127B cap).
       expect(
         validateSection(
-          MqttSection(enable: false, host: 'a' * 129, port: 1883),
+          MqttSection(enable: false, host: 'a' * 128, port: 1883),
           declaredFields: declared,
         ),
         contains(
           predicate<FieldProblem>(
             (p) => p.field == 'host' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+      expect(
+        validateSection(
+          MqttSection(enable: false, host: 'a' * 127, port: 1883),
+          declaredFields: declared,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('MQTT string fields enforce firmware N-1 buffer caps', () {
+      expect(
+        validateSection(
+          MqttSection(
+            enable: true,
+            host: 'h' * 127,
+            port: 1883,
+            clientId: 'c' * 63,
+            username: 'u' * 63,
+            password: 'p' * 127,
+            topic: 't' * 127,
+          ),
+          declaredFields: declared,
+        ),
+        isEmpty,
+      );
+      expect(
+        validateSection(
+          MqttSection(enable: true, host: 'h', port: 1883, clientId: 'c' * 64),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'client_id' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+      expect(
+        validateSection(
+          MqttSection(enable: true, host: 'h', port: 1883, username: 'u' * 64),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'username' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+      expect(
+        validateSection(
+          MqttSection(enable: true, host: 'h', port: 1883, password: 'p' * 128),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'password' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+      expect(
+        validateSection(
+          MqttSection(enable: true, host: 'h', port: 1883, topic: 't' * 128),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'topic' && p.code == FieldProblemCode.tooLong,
           ),
         ),
       );
@@ -591,6 +716,145 @@ void main() {
             (p) => p.field == 'url' && p.code == FieldProblemCode.invalidFormat,
           ),
         ),
+      );
+    });
+
+    test('webhook string fields enforce firmware N-1 buffer caps', () {
+      final url255 = 'https://e.co/${'a' * (255 - 13)}';
+      final url256 = 'https://e.co/${'a' * (256 - 13)}';
+      final header255 = 'X: ${'v' * (255 - 3)}';
+      final header256 = 'X: ${'v' * (256 - 3)}';
+      expect(
+        validateSection(
+          WebhookSection(
+            enable: true,
+            url: url255,
+            secret: 's' * 127,
+            header: header255,
+          ),
+          declaredFields: declared,
+        ),
+        isEmpty,
+      );
+      expect(
+        validateSection(
+          WebhookSection(enable: true, url: url256),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'url' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+      expect(
+        validateSection(
+          WebhookSection(enable: true, url: 'https://e.co/h', secret: 's' * 128),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'secret' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+      expect(
+        validateSection(
+          WebhookSection(
+              enable: true, url: 'https://e.co/h', header: header256),
+          declaredFields: declared,
+        ),
+        contains(
+          predicate<FieldProblem>(
+            (p) => p.field == 'header' && p.code == FieldProblemCode.tooLong,
+          ),
+        ),
+      );
+    });
+  });
+
+  group('embedded NUL rejection', () {
+    test('C-string config fields reject embedded NUL bytes', () {
+      const nul = '\u0000';
+      expect(
+        validateSection(
+          const WifiSection(ssid: 'Net${nul}tail', password: 'pass${nul}word1'),
+          declaredFields: const ['ssid', 'password'],
+        ),
+        containsAll([
+          const FieldProblem('ssid', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('password', FieldProblemCode.invalidFormat, 'nul'),
+        ]),
+      );
+      expect(
+        validateSection(
+          const CellularSection(
+            apn: 'apn${nul}x',
+            username: 'usr${nul}x',
+            password: 'pwd${nul}x',
+          ),
+          declaredFields: const ['apn', 'username', 'password'],
+        ),
+        containsAll([
+          const FieldProblem('apn', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('username', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('password', FieldProblemCode.invalidFormat, 'nul'),
+        ]),
+      );
+      expect(
+        validateSection(
+          const HalowSection(ssid: 'hl${nul}1', password: '1234${nul}5678'),
+          declaredFields: const ['ssid', 'password'],
+        ),
+        containsAll([
+          const FieldProblem('ssid', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('password', FieldProblemCode.invalidFormat, 'nul'),
+        ]),
+      );
+      expect(
+        validateSection(
+          const MqttSection(
+            enable: true,
+            host: 'mq${nul}tt',
+            port: 1883,
+            clientId: 'id${nul}1',
+            username: 'u${nul}1',
+            password: 'p${nul}1',
+            topic: 'a/b${nul}c',
+          ),
+          declaredFields: const [
+            'enable',
+            'host',
+            'port',
+            'client_id',
+            'username',
+            'password',
+            'topic',
+          ],
+        ),
+        containsAll([
+          const FieldProblem('host', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('client_id', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('username', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('password', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('topic', FieldProblemCode.invalidFormat, 'nul'),
+        ]),
+      );
+      expect(
+        validateSection(
+          const WebhookSection(
+            enable: true,
+            url: 'https://e.co/h${nul}x',
+            secret: 'sec${nul}ret',
+            header: 'X-Key: val${nul}ue',
+          ),
+          declaredFields: const ['enable', 'url', 'secret', 'header'],
+        ),
+        containsAll([
+          const FieldProblem('url', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('secret', FieldProblemCode.invalidFormat, 'nul'),
+          const FieldProblem('header', FieldProblemCode.invalidFormat, 'nul'),
+        ]),
       );
     });
   });

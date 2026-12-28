@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:ap_discovery_adapter/ap_discovery_adapter.dart';
 import 'package:ble_universal/ble_universal.dart';
 import 'package:ct_disc_adapter/ct_disc_adapter.dart';
 import 'package:communication_domain/communication_domain.dart';
@@ -2092,6 +2093,114 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(source.stopCount, greaterThan(stopsBefore));
+    });
+  });
+
+  group('cross-device adaptation', () {
+    test('multi-channel merged candidate honors explicit SoftAP web selection and retry',
+        () async {
+      final source = FakeSource();
+      final joiner = FakeApJoiner()
+        ..joinError = const ApJoinException(kJoinTimeout, 'transient');
+      final openedUrls = <Uri>[];
+      var bleConnectCalls = 0;
+      final controller = ProvisioningController(
+        environmentProbe: readyProbe(),
+        discoverySource: source,
+        establishPairing: (_) async {},
+        connectChannel: (_, __) async {
+          bleConnectCalls++;
+          return FakeCtDevice();
+        },
+        apJoiner: joiner,
+        webPageOpener: (url) async {
+          openedUrls.add(url);
+          return true;
+        },
+        selfCheckHold: Duration.zero,
+      );
+      addTearDown(controller.dispose);
+      addTearDown(source.close);
+
+      await controller.runSelfCheck();
+      await until(() => controller.phase == SessionPhase.scanning);
+      source.emit(
+        sampleCandidate(
+          candidateId: 'ble:ne302-1',
+          macSuffix: 'AABBCC',
+          modelHint: 'NE302',
+        ),
+      );
+      source.emit(
+        DiscoveryCandidate(
+          candidateId: 'ap:NE302_AABBCC',
+          macSuffix: 'AABBCC',
+          modelHint: 'NE302',
+          apSsid: 'NE302_AABBCC',
+          channels: const {DiscoveryChannel.accessPoint},
+          provisionable: true,
+          busy: false,
+          lastSeen: DateTime.now(),
+        ),
+      );
+      await until(
+        () =>
+            controller.candidates.length == 1 &&
+            controller.candidates.single.channels.length == 2,
+      );
+
+      // Select SoftAP web mode on a candidate that also carries BLE.
+      await controller.selectCandidate(
+        controller.candidates.single,
+        viaWeb: true,
+        channel: DiscoveryChannel.accessPoint,
+      );
+      expect(controller.phase, SessionPhase.connectionError);
+      expect(bleConnectCalls, 0);
+      expect(joiner.joins, ['NE302_AABBCC']);
+
+      // Retry preserves SoftAP web mode instead of falling back to BLE.
+      joiner.joinError = null;
+      await controller.retryConnect();
+      expect(controller.phase, SessionPhase.webBrowsing);
+      expect(bleConnectCalls, 0);
+      expect(joiner.joins, ['NE302_AABBCC', 'NE302_AABBCC']);
+      expect(openedUrls, [Uri.parse('http://192.168.10.10/')]);
+    });
+
+    test('configureCtDiscNetwork sends request and solicits follow-up probe',
+        () async {
+      final source = ProbingFakeSource();
+      final sent = <CtSetNetworkRequest>[];
+      final controller = ProvisioningController(
+        environmentProbe: readyProbe(),
+        discoverySource: source,
+        establishPairing: (_) async {},
+        connectChannel: (_, __) async => FakeCtDevice(),
+        ctDiscSetNetwork: (request) async {
+          sent.add(request);
+          return 1;
+        },
+        selfCheckHold: Duration.zero,
+      );
+      addTearDown(controller.dispose);
+      addTearDown(source.close);
+
+      await controller.runSelfCheck();
+      await until(
+        () => controller.phase == SessionPhase.scanning && source.probeCount >= 1,
+      );
+      final probesBefore = source.probeCount;
+
+      const req = CtSetNetworkRequest(
+        serialNumber: 'CT503-001',
+        macAddress: 'aa:bb:cc:dd:ee:ff',
+        mode: CtNetworkMode.dhcp,
+      );
+      final count = await controller.configureCtDiscNetwork(req);
+      expect(count, 1);
+      expect(sent, [req]);
+      expect(source.probeCount, probesBefore + 1);
     });
   });
 }

@@ -103,12 +103,25 @@ final List<AdvertisingVector> kAdvertisingVectors = [
     },
   ),
   AdvertisingVector(
-    id: 'adv-ek410',
-    description: 'EK410 firmware CT_PROV_MODEL_CODE / A1B2C3 / PROVISIONABLE',
+    id: 'adv-ne503',
+    description: 'NE503 model code 0x03 / A1B2C3 / PROVISIONABLE',
     advData: _adv(formatVersion: 0x01, modelCode: 0x03, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x02),
     expect: {
       'formatVersion': 1,
       'modelCode': 0x03,
+      'modelCodeName': 'NE503',
+      'macSuffix': 'A1B2C3',
+      'busy': false,
+      'provisionable': true,
+    },
+  ),
+  AdvertisingVector(
+    id: 'adv-ek410',
+    description: 'EK410 firmware CT_PROV_MODEL_CODE 0x04 / A1B2C3 / PROVISIONABLE',
+    advData: _adv(formatVersion: 0x01, modelCode: 0x04, macSuffix: [0xA1, 0xB2, 0xC3], flags: 0x02),
+    expect: {
+      'formatVersion': 1,
+      'modelCode': 0x04,
       'modelCodeName': 'EK410',
       'macSuffix': 'A1B2C3',
       'busy': false,

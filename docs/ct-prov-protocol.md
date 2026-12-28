@@ -244,8 +244,8 @@ First-generation `model_code` values:
 | `0x00` | undefined, MUST NOT be used on production devices |
 | `0x01` | NE101 |
 | `0x02` | NE301 |
-| `0x03` | EK410 |
-| `0x04` | reserved |
+| `0x03` | NE503 |
+| `0x04` | EK410 |
 | `0x05` | NE302 |
 | `0x06..0xFE` | reserved for future assignment |
 | `0xFF` | reserved |

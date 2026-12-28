@@ -105,6 +105,16 @@ void main() {
       expect(ne302, isNotNull);
       expect(ne302!.modelCode, 0x05);
       expect(ne302.modelCodeName, 'NE302');
+
+      final ne503 = ctInfoFromName('NE503-A1B2C3', requireKnownModel: true);
+      expect(ne503, isNotNull);
+      expect(ne503!.modelCode, 0x03);
+      expect(ne503.modelCodeName, 'NE503');
+
+      final ek410 = ctInfoFromName('EK410-A1B2C3', requireKnownModel: true);
+      expect(ek410, isNotNull);
+      expect(ek410!.modelCode, 0x04);
+      expect(ek410.modelCodeName, 'EK410');
     });
 
     test('rejects non-conforming names', () {

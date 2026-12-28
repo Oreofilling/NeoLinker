@@ -69,6 +69,8 @@ final class DiscoveryCandidate {
     required this.lastSeen,
     this.lastSeenByChannel = const {},
     this.macSuffix,
+    this.macAddress,
+    this.serialNumber,
     this.modelHint,
     this.host,
     this.apSsid,
@@ -81,6 +83,13 @@ final class DiscoveryCandidate {
 
   /// Final six uppercase hexadecimal MAC digits, or null for unreliable payloads.
   final String? macSuffix;
+
+  /// Full device MAC address when announced (e.g. CT-Disc `mac`), used to target
+  /// cross-subnet management commands without altering cross-channel merge keys.
+  final String? macAddress;
+
+  /// Device serial number when announced (e.g. CT-Disc `sn`).
+  final String? serialNumber;
 
   /// LAN address as announced (CT-Disc beacon `ip`); null for the radio
   /// channels. The announced port field is unreliable (devices report a
@@ -121,6 +130,8 @@ final class DiscoveryCandidate {
   /// Immutable merge/refresh copy retaining the first [candidateId].
   DiscoveryCandidate copyWith({
     String? macSuffix,
+    String? macAddress,
+    String? serialNumber,
     String? modelHint,
     String? host,
     String? apSsid,
@@ -134,6 +145,8 @@ final class DiscoveryCandidate {
       DiscoveryCandidate(
         candidateId: candidateId,
         macSuffix: macSuffix ?? this.macSuffix,
+        macAddress: macAddress ?? this.macAddress,
+        serialNumber: serialNumber ?? this.serialNumber,
         modelHint: modelHint ?? this.modelHint,
         host: host ?? this.host,
         apSsid: apSsid ?? this.apSsid,
@@ -254,6 +267,8 @@ final class DiscoveryRegistry {
         : (newer.busy ? false : newer.provisionable);
     return older.copyWith(
       macSuffix: older.macSuffix ?? newer.macSuffix,
+      macAddress: newer.macAddress ?? older.macAddress,
+      serialNumber: newer.serialNumber ?? older.serialNumber,
       modelHint: older.modelHint ?? newer.modelHint,
       host: newer.host ?? older.host,
       apSsid: newer.apSsid ?? older.apSsid,

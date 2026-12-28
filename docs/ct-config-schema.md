@@ -21,9 +21,10 @@ baseline and are not a substitute for runtime capabilities.
 
 - JSON is UTF-8; the top level must be an object; a BOM is forbidden; field
   names are case-sensitive; integers must not be expressed as floats.
-- Strings are at most 256 bytes by default; password-type fields are at most
-  128 bytes. Password-type fields may only travel over an encrypted link
-  (protocol §4.4).
+- Strings are at most 255 bytes by default (reserving 1 byte for the C NUL
+  terminator in 256-byte buffers); password-type fields follow each buffer's
+  `N - 1` capacity. Embedded NUL (`\u0000`) is forbidden in all string fields.
+  Password-type fields may only travel over an encrypted link (protocol §4.4).
 - `config.set` is a transaction-free overwrite: `ok=true` only means the
   payload was validated and written to persistent storage, not that it has
   taken effect. The protocol reports no network, address, or service
@@ -93,9 +94,9 @@ from whether a `password` is provided.
 
 | Field | Type | Constraint |
 | --- | --- | --- |
-| `apn` | string | 1–64 bytes APN; omitted when the capability declares a zero-config SIM (`fields=[]`) |
-| `username` | string | optional; ≤64 bytes |
-| `password` | string | password-type field, optional; ≤128 bytes |
+| `apn` | string | 1–31 bytes APN (firmware `apn[32]` reserves 1B NUL); omitted when the capability declares a zero-config SIM (`fields=[]`) |
+| `username` | string | optional; ≤63 bytes (firmware `username[64]`) |
+| `password` | string | password-type field, optional; ≤63 bytes (firmware `password[64]`) |
 | `pin` | string | password-type field, optional; 4–8 digits |
 | `auth` | string | optional; `none`, `pap`, `chap`, `pap_or_chap`, default `none` |
 | `roaming` | bool | optional; whether roaming is allowed; must not be submitted unless declared in capabilities |
@@ -116,7 +117,7 @@ local management UI.
 
 | Field | Type | Constraint |
 | --- | --- | --- |
-| `ssid` | string | 1–32 bytes, target network identifier |
+| `ssid` | string | 1–31 bytes, target network identifier (firmware `halow_ssid[32]`) |
 | `password` | string | password-type field, 8–63 bytes; omitted or empty string means an open network |
 | `country` | string | optional; 2 uppercase country/region code letters, e.g. `CN`, `US` |
 
@@ -190,13 +191,13 @@ switch.
 | Field | Type | Constraint |
 | --- | --- | --- |
 | `enable` | bool | whether the MQTT egress is enabled; on devices supporting dual egress it can coexist with `webhook.enable`, per device policy |
-| `host` | string | domain name or IP literal, ≤128 bytes |
+| `host` | string | domain name or IP literal, ≤127 bytes (firmware `hostname[128]`) |
 | `port` | uint16 | `1..65535`; 8883 recommended when TLS is enabled |
-| `client_id` | string | optional; ≤64 bytes; when omitted the device generates it from `serial_number` |
-| `username` | string | optional; ≤64 bytes |
-| `password` | string | password-type field, optional; ≤128 bytes; omitted means anonymous access |
+| `client_id` | string | optional; ≤63 bytes (firmware `client_id[64]`); when omitted the device generates it from `serial_number` |
+| `username` | string | optional; ≤63 bytes (firmware `username[64]`) |
+| `password` | string | password-type field, optional; ≤127 bytes (firmware `password[128]`); omitted means anonymous access |
 | `tls` | bool | optional; whether TLS is enabled, default `false` |
-| `topic` | string | optional; ≤128 bytes, data-report topic, must not contain `+`/`#` wildcards |
+| `topic` | string | optional; ≤127 bytes (firmware `data_report_topic[128]`), data-report topic, must not contain `+`/`#` wildcards |
 | `qos` | uint8 | optional; `0..2`, default `0` |
 
 Certificate fields (CA names, client-certificate paths) are not part of the
@@ -216,9 +217,9 @@ common sections; they are maintained in the device's local management UI.
 | Field | Type | Constraint |
 | --- | --- | --- |
 | `enable` | bool | whether the Webhook egress is enabled |
-| `url` | string | absolute http/https URI, ≤256 bytes, https recommended |
-| `secret` | string | password-type field, optional; ≤128 bytes signing secret; must not be submitted unless declared in capabilities |
-| `header` | string | optional; ≤256 bytes, an extra request header in `Key: Value` form; must not be submitted unless declared in capabilities |
+| `url` | string | absolute http/https URI, ≤255 bytes (firmware `url[256]`), https recommended |
+| `secret` | string | password-type field, optional; ≤127 bytes (firmware `secret[128]`) signing secret; must not be submitted unless declared in capabilities |
+| `header` | string | optional; ≤255 bytes, an extra request header in `Key: Value` form; must not be submitted unless declared in capabilities |
 
 The signing algorithm for `secret` (e.g. HMAC-SHA256 and the request-header
 name) is defined by product documentation. Event filtering, timeouts, and
