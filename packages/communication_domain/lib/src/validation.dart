@@ -50,6 +50,12 @@ final class FieldProblem {
 
 int _bytes(String value) => utf8.encode(value).length;
 
+/// Embedded NUL bytes prematurely truncate C-string buffers on firmware.
+FieldProblem? _nulCheck(String field, String value) =>
+    value.contains('\u0000')
+        ? FieldProblem(field, FieldProblemCode.invalidFormat, 'nul')
+        : null;
+
 /// Nonempty undeclared values yield notDeclared; empty values count as omitted.
 List<FieldProblem> _gate(String field, String value, List<String> declared) =>
     value.isEmpty || declared.contains(field)
@@ -77,11 +83,13 @@ List<FieldProblem> _wifiPassword(
     _gate(field, value, declared).isNotEmpty
         ? _gate(field, value, declared)
         : [
-            if (value.isNotEmpty)
+            if (value.isNotEmpty) ...[
+              if (_nulCheck(field, value) case final problem?) problem,
               if (_length(field, value, 8, 63) case final problem?) problem,
+            ],
           ];
 
-/// Optional string: omit null/empty; otherwise check declaration and length.
+/// Optional string: omit null/empty; otherwise check declaration, NUL, and length.
 List<FieldProblem> _optional(
   String field,
   String? value,
@@ -92,11 +100,13 @@ List<FieldProblem> _optional(
         ? const []
         : [
             ..._gate(field, value, declared),
-            if (declared.contains(field))
+            if (declared.contains(field)) ...[
+              if (_nulCheck(field, value) case final problem?) problem,
               if (_length(field, value, 1, max) case final problem?) problem,
+            ],
           ];
 
-/// Required string: empty yields required; otherwise check declaration and length.
+/// Required string: empty yields required; otherwise check declaration, NUL, and length.
 List<FieldProblem> _required(
   String field,
   String value,
@@ -108,8 +118,10 @@ List<FieldProblem> _required(
         FieldProblem(field, FieldProblemCode.required)
       else ...[
         ..._gate(field, value, declared),
-        if (declared.contains(field))
+        if (declared.contains(field)) ...[
+          if (_nulCheck(field, value) case final problem?) problem,
           if (_length(field, value, 1, max) case final problem?) problem,
+        ],
       ],
     ];
 
@@ -149,12 +161,13 @@ List<FieldProblem> validateSection(
       ):
       return [
         // An undeclared APN is optional for automatic SIMs; a declared APN is required.
+        // Firmware stores apn[32], username[64], password[64] with 1B NUL terminator.
         if (declaredFields.contains('apn'))
-          ..._required('apn', apn, 64, declaredFields)
+          ..._required('apn', apn, 31, declaredFields)
         else if (apn.isNotEmpty)
           ..._gate('apn', apn, declaredFields),
-        ..._optional('username', username, 64, declaredFields),
-        ..._optional('password', password, 128, declaredFields),
+        ..._optional('username', username, 63, declaredFields),
+        ..._optional('password', password, 63, declaredFields),
         if (pin != null && pin.isNotEmpty) ...[
           ..._gate('pin', pin, declaredFields),
           if (declaredFields.contains('pin') &&
@@ -170,7 +183,8 @@ List<FieldProblem> validateSection(
       ];
     case HalowSection(:final ssid, :final password, :final country):
       return [
-        ..._required('ssid', ssid, 32, declaredFields),
+        // Firmware stores halow_ssid[32] (31 bytes + NUL).
+        ..._required('ssid', ssid, 31, declaredFields),
         ..._wifiPassword('password', password, declaredFields),
         if (country != null && country.isNotEmpty) ...[
           ..._gate('country', country, declaredFields),
@@ -227,23 +241,25 @@ List<FieldProblem> validateSection(
         if (!declaredFields.contains('enable'))
           const FieldProblem('enable', FieldProblemCode.notDeclared),
         if (enable)
-          ..._required('host', host, 128, declaredFields)
+          ..._required('host', host, 127, declaredFields)
         else
-          ..._optional('host', host, 128, declaredFields),
+          ..._optional('host', host, 127, declaredFields),
         if (!declaredFields.contains('port'))
           const FieldProblem('port', FieldProblemCode.notDeclared)
         else if (port < 1 || port > 65535)
           FieldProblem('port', FieldProblemCode.invalidValue, '$port'),
-        ..._optional('client_id', clientId, 64, declaredFields),
-        ..._optional('username', username, 64, declaredFields),
-        ..._optional('password', password, 128, declaredFields),
+        ..._optional('client_id', clientId, 63, declaredFields),
+        ..._optional('username', username, 63, declaredFields),
+        ..._optional('password', password, 127, declaredFields),
         if (tls != null && !declaredFields.contains('tls'))
           const FieldProblem('tls', FieldProblemCode.notDeclared),
         if (topic != null && topic.isNotEmpty) ...[
           ..._gate('topic', topic, declaredFields),
           if (declaredFields.contains('topic')) ...[
-            if (_length('topic', topic, 1, 128) case final problem?) problem,
-            if (topic.contains('+') || topic.contains('#'))
+            if (_length('topic', topic, 1, 127) case final problem?) problem,
+            if (_nulCheck('topic', topic) case final problem?)
+              problem
+            else if (topic.contains('+') || topic.contains('#'))
               const FieldProblem('topic', FieldProblemCode.invalidFormat),
           ],
         ],
@@ -264,17 +280,22 @@ List<FieldProblem> validateSection(
         ] else ...[
           ..._gate('url', url, declaredFields),
           if (declaredFields.contains('url')) ...[
-            if (_length('url', url, 1, 256) case final problem?) problem,
-            if (!_isHttpUrl(Uri.tryParse(url)))
+            if (_length('url', url, 1, 255) case final problem?) problem,
+            if (_nulCheck('url', url) case final problem?)
+              problem
+            else if (!_isHttpUrl(Uri.tryParse(url)))
               const FieldProblem('url', FieldProblemCode.invalidFormat),
           ],
         ],
-        ..._optional('secret', secret, 128, declaredFields),
+        ..._optional('secret', secret, 127, declaredFields),
         if (header != null && header.isNotEmpty) ...[
           ..._gate('header', header, declaredFields),
           if (declaredFields.contains('header')) ...[
-            if (_length('header', header, 1, 256) case final problem?) problem,
-            if (!header.contains(':') || header.split(':').first.trim().isEmpty)
+            if (_length('header', header, 1, 255) case final problem?) problem,
+            if (_nulCheck('header', header) case final problem?)
+              problem
+            else if (!header.contains(':') ||
+                header.split(':').first.trim().isEmpty)
               const FieldProblem('header', FieldProblemCode.invalidFormat),
           ],
         ],
