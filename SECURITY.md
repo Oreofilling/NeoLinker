@@ -4,7 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.4.x   | ✅        |
+| 0.5.x   | ✅        |
+| < 0.5   | ❌        |
 
 Only tagged releases are supported. CI build artifacts from `main` are
 development snapshots.
