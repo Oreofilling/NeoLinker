@@ -9,6 +9,7 @@ import 'services/device_web_console.dart';
 import 'services/mac_wlan.dart';
 import 'services/device_web_opener.dart';
 import 'services/host_probe.dart';
+import 'services/local_network_settings_opener.dart';
 import 'services/location_settings_opener.dart';
 import 'services/settings_store.dart';
 import 'services/wifi_settings_opener.dart';
@@ -26,6 +27,8 @@ class NeoLinkerApp extends StatefulWidget {
     this.settings,
     this.wifiSettingsOpener,
     this.locationSettingsOpener,
+    this.localNetworkSettingsOpener,
+    this.isMacOs,
     this.hostProbe,
     this.consoleBrowserOpener,
   });
@@ -41,6 +44,12 @@ class NeoLinkerApp extends StatefulWidget {
 
   /// Injectable action for opening macOS Location Services settings.
   final LocationSettingsOpener? locationSettingsOpener;
+
+  /// Injectable action for opening macOS Local Network privacy settings.
+  final LocalNetworkSettingsOpener? localNetworkSettingsOpener;
+
+  /// Test override for macOS-specific scan guidance.
+  final bool? isMacOs;
 
   /// Injectable LAN console probe and browser action for the scan page.
   final HostProbe? hostProbe;
@@ -103,6 +112,8 @@ class _NeoLinkerAppState extends State<NeoLinkerApp> {
         dark: _mode == ThemeMode.dark,
         wifiSettingsOpener: widget.wifiSettingsOpener,
         locationSettingsOpener: widget.locationSettingsOpener,
+        localNetworkSettingsOpener: widget.localNetworkSettingsOpener,
+        isMacOs: widget.isMacOs,
         hostProbe: widget.hostProbe,
         consoleBrowserOpener: widget.consoleBrowserOpener,
         onToggleTheme: () {

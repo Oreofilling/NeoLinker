@@ -8,6 +8,7 @@ import '../l10n/app_localizations.dart';
 import '../provisioning/provisioning_controller.dart';
 import '../services/device_web_opener.dart';
 import '../services/host_probe.dart';
+import '../services/local_network_settings_opener.dart';
 import '../services/location_settings_opener.dart';
 import '../services/wifi_settings_opener.dart';
 import 'pages/config_page.dart';
@@ -34,6 +35,8 @@ class AppShell extends StatefulWidget {
     required this.onToggleLocale,
     this.wifiSettingsOpener,
     this.locationSettingsOpener,
+    this.localNetworkSettingsOpener,
+    this.isMacOs,
     this.hostProbe,
     this.consoleBrowserOpener,
   });
@@ -46,6 +49,13 @@ class AppShell extends StatefulWidget {
   /// Passed through to the scan page (test injection): the macOS Location
   /// Services remedy of a location-limited AP channel.
   final LocationSettingsOpener? locationSettingsOpener;
+
+  /// Passed through to the scan page (test injection): the macOS Local Network
+  /// privacy remedy when CT-Disc multicast join is blocked.
+  final LocalNetworkSettingsOpener? localNetworkSettingsOpener;
+
+  /// Passed through to the scan page (test override for macOS guidance).
+  final bool? isMacOs;
 
   /// Passed through to the scan page (test injection): LAN console
   /// reachability probe + the unreachable panel's browser button.
@@ -151,6 +161,8 @@ class _AppShellState extends State<AppShell> {
             onOpenGuide: _openGuide,
             wifiSettingsOpener: widget.wifiSettingsOpener,
             locationSettingsOpener: widget.locationSettingsOpener,
+            localNetworkSettingsOpener: widget.localNetworkSettingsOpener,
+            isMacOs: widget.isMacOs,
             hostProbe: widget.hostProbe,
             consoleBrowserOpener: widget.consoleBrowserOpener,
           ),
@@ -176,6 +188,8 @@ class _AppShellState extends State<AppShell> {
           onOpenGuide: _openGuide,
           wifiSettingsOpener: widget.wifiSettingsOpener,
           locationSettingsOpener: widget.locationSettingsOpener,
+          localNetworkSettingsOpener: widget.localNetworkSettingsOpener,
+          isMacOs: widget.isMacOs,
           hostProbe: widget.hostProbe,
           consoleBrowserOpener: widget.consoleBrowserOpener,
         );

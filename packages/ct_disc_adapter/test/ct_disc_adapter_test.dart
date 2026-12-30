@@ -493,13 +493,13 @@ void main() {
     });
   });
 
-  group('enumerateNicEndpoints', () {
-    test('returns IPv4 non-link-local endpoints or none, never throws',
+  group('enumerateNicEndpoints & link-local classification', () {
+    test('returns usable IPv4 endpoints (including 169.254.x.x) or none, never throws',
         () async {
       final endpoints = await enumerateNicEndpoints();
       for (final endpoint in endpoints) {
         expect(endpoint.address.type, InternetAddressType.IPv4);
-        expect(endpoint.address.address.startsWith('169.254.'), isFalse);
+        expect(isUsableNicAddress(endpoint.address), isTrue);
       }
     });
 
@@ -507,6 +507,106 @@ void main() {
       final physical = await enumerateNicEndpoints();
       final all = await enumerateNicEndpoints(includeVirtual: true);
       expect(all.length, greaterThanOrEqualTo(physical.length));
+    });
+
+    test('isUsableNicAddress accepts 169.254.x.x and rejects non-unicast IPv4', () {
+      expect(isUsableNicAddress(InternetAddress('169.254.12.34')), isTrue);
+      expect(isLinkLocalIpv4(InternetAddress('169.254.12.34')), isTrue);
+      expect(isUsableNicAddress(InternetAddress('192.168.1.50')), isTrue);
+      expect(isLinkLocalIpv4(InternetAddress('192.168.1.50')), isFalse);
+
+      for (final rejected in [
+        InternetAddress('0.0.0.0'),
+        InternetAddress('0.1.2.3'),
+        InternetAddress('127.0.0.1'),
+        InternetAddress('127.255.255.254'),
+        InternetAddress('224.0.0.1'),
+        InternetAddress('239.255.255.250'),
+        InternetAddress('240.0.0.1'),
+        InternetAddress('255.255.255.255'),
+        InternetAddress('::1'),
+      ]) {
+        expect(
+          isUsableNicAddress(rejected),
+          isFalse,
+          reason: rejected.address,
+        );
+      }
+    });
+
+    test(
+        'includes 169.254.x.x physical NICs and orders routable IPv4 ahead of link-local on the same NIC',
+        () {
+      final endpoints = nicEndpointsFromInterfaces([
+        (
+          name: 'en7', // Direct USB-C Ethernet with self-assigned APIPA only
+          addresses: [
+            InternetAddress('0.0.0.0'),
+            InternetAddress('169.254.42.10'),
+            InternetAddress('224.0.0.251'),
+          ],
+        ),
+        (
+          name: 'en0', // Interface carrying link-local before primary IPv4
+          addresses: [
+            InternetAddress('169.254.1.2'),
+            InternetAddress('192.168.1.50'),
+            InternetAddress('255.255.255.255'),
+          ],
+        ),
+        (
+          name: 'utun3', // Virtual/VPN interface excluded by default
+          addresses: [InternetAddress('10.8.0.2')],
+        ),
+      ]);
+
+      expect(
+        endpoints.map((ep) => ep.label).toList(),
+        [
+          'en7 (169.254.42.10)',
+          'en0 (192.168.1.50)',
+          'en0 (169.254.1.2)',
+        ],
+      );
+      expect(
+        endpoints.every((ep) => ep.nicClass == NicClass.physical),
+        isTrue,
+      );
+    });
+
+    test('sendCtSetNetwork uses 169.254.x.x when sole IP and prefers primary when both exist',
+        () async {
+      final endpoints = nicEndpointsFromInterfaces([
+        (
+          name: 'en7',
+          addresses: [InternetAddress('169.254.42.10')],
+        ),
+        (
+          name: 'en0',
+          addresses: [
+            InternetAddress('169.254.1.2'),
+            InternetAddress('192.168.1.50'),
+          ],
+        ),
+      ]);
+      final boundAddresses = <String>[];
+      const request = CtSetNetworkRequest(
+        serialNumber: 'NE503-001',
+        macAddress: 'aa:bb:cc:dd:ee:ff',
+        mode: CtNetworkMode.staticIp,
+        ipAddress: '192.168.1.99',
+        subnetMask: '255.255.255.0',
+      );
+      final count = await sendCtSetNetwork(
+        request,
+        endpoints,
+        openSocket: (nic) async {
+          boundAddresses.add('${nic.interfaceName}:${nic.address.address}');
+          return _ProbeSocket();
+        },
+      );
+      expect(count, 2);
+      expect(boundAddresses, ['en7:169.254.42.10', 'en0:192.168.1.50']);
     });
   });
 
@@ -890,6 +990,359 @@ void main() {
       await source.stop();
     });
   });
+
+  group('macOS Local Network recovery, reconciliation, and socket resilience', () {
+    test(
+        'records per-NIC joinErrors, still sends default-route probe when join fails, and recovers on periodic reconciliation tick',
+        () async {
+      final fakeSocket = _ScriptedDatagramSocket();
+      var allowJoin = false;
+      final defaultRouteProbes = <_ProbeSocket>[];
+      final nicProbes = <(String, _ProbeSocket)>[];
+      var stateChanges = 0;
+
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [
+          NicEndpoint(
+            interfaceName: 'en0',
+            address: InternetAddress('192.168.1.20'),
+            nicClass: NicClass.physical,
+          ),
+        ],
+        socketFactory: (_) async => fakeSocket,
+        multicastJoiner: (socket, group, endpoint) {
+          if (!allowJoin) {
+            throw const SocketException(
+              'No route to host',
+              osError: OSError('No route to host', 65),
+            );
+          }
+        },
+        probeSocketOpener: (nic) async {
+          final sock = _ProbeSocket();
+          nicProbes.add((nic.interfaceName, sock));
+          return sock;
+        },
+        defaultRouteProbeSocketOpener: () async {
+          final sock = _ProbeSocket();
+          defaultRouteProbes.add(sock);
+          return sock;
+        },
+        reconcileInterval: const Duration(milliseconds: 25),
+        onStateChanged: () => stateChanges++,
+      );
+
+      await source.start();
+
+      // Initial join failed -> joinErrors populated, joinedNics empty, state
+      // notified, and a throwaway default-route ct-probe was still sent to
+      // trigger the macOS Local Network Privacy dialog.
+      expect(source.joinedNics, isEmpty);
+      expect(source.joinErrors.keys, ['en0']);
+      expect(source.joinErrors['en0'], isA<SocketException>());
+      expect(stateChanges, greaterThanOrEqualTo(1));
+      expect(defaultRouteProbes, hasLength(1));
+      expect(defaultRouteProbes.single.closed, isTrue);
+      expect(
+        utf8.decode(defaultRouteProbes.single.sends.single.$1),
+        kCtProbePayload,
+      );
+      expect(
+        defaultRouteProbes.single.sends.single.$2.address,
+        kCtDiscMulticastGroup,
+      );
+      expect(defaultRouteProbes.single.sends.single.$3, kCtDiscPort);
+      expect(nicProbes, isEmpty);
+
+      // Simulate user clicking "Allow" on the macOS Local Network dialog.
+      final changesBeforeAllow = stateChanges;
+      allowJoin = true;
+
+      // Wait for periodic reconciliation tick to join en0 automatically.
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (source.joinedNics.isEmpty && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      expect(source.joinedNics.map((e) => e.interfaceName), ['en0']);
+      expect(source.joinErrors, isEmpty);
+      expect(stateChanges, greaterThan(changesBeforeAllow));
+      expect(nicProbes.map((entry) => entry.$1), ['en0']);
+      expect(nicProbes.single.$2.closed, isTrue);
+
+      await source.stop();
+    });
+
+    test('swallows default-route probe failure without crashing start', () async {
+      final fakeSocket = _ScriptedDatagramSocket();
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [
+          NicEndpoint(
+            interfaceName: 'en0',
+            address: InternetAddress('192.168.1.20'),
+            nicClass: NicClass.physical,
+          ),
+        ],
+        socketFactory: (_) async => fakeSocket,
+        multicastJoiner: (_, __, ___) {
+          throw const SocketException('EPERM');
+        },
+        defaultRouteProbeSocketOpener: () async {
+          throw const SocketException('EHOSTUNREACH');
+        },
+        reconcileInterval: Duration.zero,
+      );
+
+      await source.start();
+      expect(source.joinedNics, isEmpty);
+      expect(source.joinErrors.keys, ['en0']);
+      await source.stop();
+    });
+
+    test('reconciliation hot-plugs new USB-Ethernet NIC and prunes vanished NICs',
+        () async {
+      final fakeSocket = _ScriptedDatagramSocket();
+      var currentNics = <NicEndpoint>[
+        NicEndpoint(
+          interfaceName: 'en0',
+          address: InternetAddress('192.168.1.20'),
+          nicClass: NicClass.physical,
+        ),
+        NicEndpoint(
+          interfaceName: 'en4',
+          address: InternetAddress('10.0.0.2'),
+          nicClass: NicClass.physical,
+        ),
+      ];
+      final joinedHistory = <String>[];
+      final probedHistory = <String>[];
+      var stateChanges = 0;
+
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => currentNics,
+        socketFactory: (_) async => fakeSocket,
+        multicastJoiner: (_, __, endpoint) {
+          if (endpoint.interfaceName == 'en4') {
+            throw const SocketException('en4 refused');
+          }
+          joinedHistory.add(endpoint.label);
+        },
+        probeSender: (_, nics) async {
+          probedHistory.addAll(nics.map((e) => e.label));
+        },
+        reconcileInterval: Duration.zero,
+        onStateChanged: () => stateChanges++,
+      );
+
+      await source.start();
+      expect(source.joinedNics.map((e) => e.label), ['en0 (192.168.1.20)']);
+      expect(source.joinErrors.keys, ['en4']);
+
+      // Plug in USB-C Ethernet with link-local 169.254.x.x; unplug en4.
+      currentNics = [
+        NicEndpoint(
+          interfaceName: 'en0',
+          address: InternetAddress('192.168.1.20'),
+          nicClass: NicClass.physical,
+        ),
+        NicEndpoint(
+          interfaceName: 'en7',
+          address: InternetAddress('169.254.55.12'),
+          nicClass: NicClass.physical,
+        ),
+      ];
+      final changesBefore = stateChanges;
+      await source.reconcileNics();
+
+      expect(
+        source.joinedNics.map((e) => e.label),
+        ['en0 (192.168.1.20)', 'en7 (169.254.55.12)'],
+      );
+      expect(source.joinErrors, isEmpty);
+      expect(joinedHistory, ['en0 (192.168.1.20)', 'en7 (169.254.55.12)']);
+      expect(probedHistory, ['en0 (192.168.1.20)', 'en7 (169.254.55.12)']);
+      expect(stateChanges, greaterThan(changesBefore));
+
+      // Unplug en7 -> pruned cleanly from joinedNics.
+      currentNics = [
+        NicEndpoint(
+          interfaceName: 'en0',
+          address: InternetAddress('192.168.1.20'),
+          nicClass: NicClass.physical,
+        ),
+      ];
+      await source.reconcileNics();
+      expect(source.joinedNics.map((e) => e.label), ['en0 (192.168.1.20)']);
+
+      await source.stop();
+    });
+
+    test('drains a multi-datagram burst on a single RawSocketEvent.read', () async {
+      final fakeSocket = _ScriptedDatagramSocket();
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [
+          NicEndpoint(
+            interfaceName: 'en7',
+            address: InternetAddress('169.254.10.1'),
+            nicClass: NicClass.physical,
+          ),
+        ],
+        socketFactory: (_) async => fakeSocket,
+        probeSender: (_, __) async {},
+        reconcileInterval: Duration.zero,
+      );
+      final received = <DiscoveryCandidate>[];
+      final sub = source.candidates.listen(received.add);
+      await source.start();
+
+      fakeSocket.deliverBurst([
+        Datagram(
+          Uint8List.fromList(
+            utf8.encode(
+              '{"type":"ct-announce","product":"NE503",'
+              '"mac":"aa:bb:cc:11:22:33","ip":"169.254.10.50","port":8080}',
+            ),
+          ),
+          InternetAddress('169.254.10.50'),
+          kCtDiscPort,
+        ),
+        Datagram(
+          Uint8List.fromList(
+            utf8.encode(
+              '{"type":"ct-announce","product":"NE503",'
+              '"mac":"aa:bb:cc:44:55:66","ip":"169.254.10.51","port":8080}',
+            ),
+          ),
+          InternetAddress('169.254.10.51'),
+          kCtDiscPort,
+        ),
+        Datagram(
+          Uint8List.fromList(
+            utf8.encode(
+              '{"type":"ct-announce","product":"NE503",'
+              '"mac":"aa:bb:cc:77:88:99","ip":"169.254.10.52","port":8080}',
+            ),
+          ),
+          InternetAddress('169.254.10.52'),
+          kCtDiscPort,
+        ),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        received.map((c) => c.macSuffix).toList(),
+        ['112233', '445566', '778899'],
+      );
+      await source.stop();
+      await sub.cancel();
+    });
+
+    test('resets socket on async error/close and re-binds on reconciliation or start',
+        () async {
+      final sockets = <_ScriptedDatagramSocket>[];
+      var stateChanges = 0;
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [
+          NicEndpoint(
+            interfaceName: 'en0',
+            address: InternetAddress('192.168.1.20'),
+            nicClass: NicClass.physical,
+          ),
+        ],
+        socketFactory: (_) async {
+          final sock = _ScriptedDatagramSocket();
+          sockets.add(sock);
+          return sock;
+        },
+        probeSender: (_, __) async {},
+        reconcileInterval: Duration.zero,
+        onStateChanged: () => stateChanges++,
+      );
+
+      final received = <DiscoveryCandidate>[];
+      final sub = source.candidates.listen(received.add);
+      await source.start();
+      expect(sockets, hasLength(1));
+      expect(source.joinedNics, hasLength(1));
+      expect(source.lastSocketError, isNull);
+
+      // 1) Simulate async OS socket error -> socket is reset, error recorded.
+      final changesBeforeErr = stateChanges;
+      sockets.last.emitError(const SocketException('network reset'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(source.joinedNics, isEmpty);
+      expect(source.lastSocketError, isA<SocketException>());
+      expect(stateChanges, greaterThan(changesBeforeErr));
+      expect(sockets.first.closed, isTrue);
+
+      // 2) Reconciliation tick cleanly re-binds a fresh socket.
+      await source.reconcileNics();
+      expect(sockets, hasLength(2));
+      expect(source.joinedNics.map((e) => e.interfaceName), ['en0']);
+      expect(source.lastSocketError, isNull);
+
+      // 3) Simulate RawSocketEvent.closed -> start() is no longer wedged and re-binds.
+      sockets.last.emitClosed();
+      await Future<void>.delayed(Duration.zero);
+      expect(source.joinedNics, isEmpty);
+      expect(source.lastSocketError, isA<SocketException>());
+
+      await source.start();
+      expect(sockets, hasLength(3));
+      expect(source.joinedNics.map((e) => e.interfaceName), ['en0']);
+      expect(source.lastSocketError, isNull);
+
+      // Fresh socket delivers announcements cleanly.
+      sockets.last.deliver(
+        Datagram(
+          Uint8List.fromList(utf8.encode(_announce)),
+          InternetAddress('192.168.1.42'),
+          kCtDiscPort,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(received, hasLength(1));
+      expect(received.single.macSuffix, '84C102');
+
+      await source.stop();
+      await sub.cancel();
+    });
+
+    test('stop while reconciliation is in flight leaves no stale joinedNics',
+        () async {
+      final gate = Completer<void>();
+      var callCount = 0;
+      final fakeSocket = _ScriptedDatagramSocket();
+      final source = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async {
+          callCount++;
+          if (callCount == 2) await gate.future;
+          return [
+            NicEndpoint(
+              interfaceName: 'en0',
+              address: InternetAddress('192.168.1.20'),
+              nicClass: NicClass.physical,
+            ),
+          ];
+        },
+        socketFactory: (_) async => fakeSocket,
+        probeSender: (_, __) async {},
+        reconcileInterval: Duration.zero,
+      );
+
+      await source.start();
+      final reconcileFuture = source.reconcileNics();
+      await Future<void>.delayed(Duration.zero);
+
+      await source.stop();
+      gate.complete();
+      await reconcileFuture;
+
+      expect(source.joinedNics, isEmpty);
+      expect(source.joinErrors, isEmpty);
+    });
+  });
 }
 
 /// RawDatagramSocket wrapper counting close() and send() calls: proves a
@@ -975,10 +1428,24 @@ final class _ProbeSocket implements RawDatagramSocket {
 final class _ScriptedDatagramSocket implements RawDatagramSocket {
   final _events = StreamController<RawSocketEvent>.broadcast();
   final _queue = <Datagram>[];
+  bool closed = false;
 
   void deliver(Datagram datagram) {
     _queue.add(datagram);
     _events.add(RawSocketEvent.read);
+  }
+
+  void deliverBurst(List<Datagram> datagrams) {
+    _queue.addAll(datagrams);
+    _events.add(RawSocketEvent.read);
+  }
+
+  void emitError(Object error) {
+    if (!_events.isClosed) _events.addError(error);
+  }
+
+  void emitClosed() {
+    if (!_events.isClosed) _events.add(RawSocketEvent.closed);
   }
 
   @override
@@ -999,7 +1466,10 @@ final class _ScriptedDatagramSocket implements RawDatagramSocket {
   Datagram? receive() => _queue.isEmpty ? null : _queue.removeAt(0);
 
   @override
-  void close() => _events.close();
+  void close() {
+    closed = true;
+    if (!_events.isClosed) _events.close();
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

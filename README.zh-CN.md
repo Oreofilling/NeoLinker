@@ -118,8 +118,11 @@ macOS 版支持 Apple 芯片，功能与 Windows 一致：BLE / 设备热点 / �
 显示为受限，AP 详情卡提供跳转到该设置的入口。
 
 从 [Releases](https://github.com/camthink-ai/NeoLinker/releases) 下载
-`NeoLinker_v*_macos_arm64.zip` 并解压。应用未签名，需要在 `NeoLinker.app`
-上右键选择"打开"。
+`NeoLinker_v*_macos_arm64.zip` 并解压，首次运行前请先将 `NeoLinker.app`
+移至 `/Applications`（「应用程序」）目录，以避免从下载目录启动触发 Gatekeeper
+应用隔离（App Translocation）。应用未签名，需要在 `NeoLinker.app` 上右键选择
+"打开"。使用局域网（`CT-Disc` / NE503）发现时，请确认已在
+**系统设置 → 隐私与安全性 → 本地网络** 中允许 **NeoLinker**。
 
 内嵌管理页加载失败时，失败面板可以转用系统浏览器打开；摄像头打不开时，
 上传图片识别仍然可用。

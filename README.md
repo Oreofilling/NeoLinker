@@ -133,8 +133,12 @@ channel shows as limited, and the AP card's details offer a shortcut to
 the setting.
 
 Download `NeoLinker_v*_macos_arm64.zip` from
-[Releases](https://github.com/camthink-ai/NeoLinker/releases) and unzip it.
-The app is unsigned: right-click `NeoLinker.app` and choose Open.
+[Releases](https://github.com/camthink-ai/NeoLinker/releases), unzip it,
+and move `NeoLinker.app` into `/Applications` before first launch (to avoid
+Gatekeeper App Translocation from `~/Downloads`). The app is unsigned:
+right-click `NeoLinker.app` and choose Open. For LAN (`CT-Disc` / NE503)
+discovery, make sure **System Settings → Privacy & Security → Local Network →
+NeoLinker** is enabled.
 
 If the embedded console cannot load, its failure panel can open the page
 in the system browser. If the camera cannot open, image upload still works.

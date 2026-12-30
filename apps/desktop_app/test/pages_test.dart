@@ -21,6 +21,7 @@ import 'package:desktop_app/services/device_web_console.dart';
 import 'package:desktop_app/services/device_web_opener.dart';
 import 'package:desktop_app/services/environment_probe.dart';
 import 'package:desktop_app/services/host_probe.dart';
+import 'package:desktop_app/services/local_network_settings_opener.dart';
 import 'package:desktop_app/services/location_settings_opener.dart';
 import 'package:desktop_app/services/mac_wlan.dart'
     show MacLocationStatus;
@@ -77,6 +78,8 @@ Future<void> pumpApp(
   SettingsStore? settings,
   WifiSettingsOpener? wifiSettingsOpener,
   LocationSettingsOpener? locationSettingsOpener,
+  LocalNetworkSettingsOpener? localNetworkSettingsOpener,
+  bool? isMacOs,
   HostProbe? hostProbe,
   DeviceWebOpener? consoleBrowserOpener,
 }) async {
@@ -95,6 +98,8 @@ Future<void> pumpApp(
       settings: settings ?? SettingsStore.none(),
       wifiSettingsOpener: wifiSettingsOpener,
       locationSettingsOpener: locationSettingsOpener,
+      localNetworkSettingsOpener: localNetworkSettingsOpener,
+      isMacOs: isMacOs,
       hostProbe: hostProbe,
       consoleBrowserOpener: consoleBrowserOpener,
     ),
@@ -2257,6 +2262,132 @@ void main() {
       await settle(tester);
       await tester.tap(find.text(_zh.scanRescan));
       await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(seconds: 21));
+      expect(controller.phase, SessionPhase.scanEmpty);
+    });
+
+    testWidgets(
+        'CT-Disc multicast join block shows macOS Local Network warning & settings button and clears upon NIC join recovery',
+        (tester) async {
+      var allowJoin = false;
+      var openedLocalNetworkSettings = 0;
+      final ble = FakeSource(channel: DiscoveryChannel.ble);
+      final ctDisc = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [
+          NicEndpoint(
+            interfaceName: 'en0',
+            address: InternetAddress('192.168.1.20'),
+            nicClass: NicClass.physical,
+          ),
+        ],
+        socketFactory: (_) async => _FakeDgramSocket(),
+        multicastJoiner: (_, __, ___) {
+          if (!allowJoin) {
+            throw const SocketException(
+              'No route to host',
+              osError: OSError('No route to host', 65),
+            );
+          }
+        },
+        probeSender: (_, __) async {},
+        reconcileInterval: Duration.zero,
+      );
+      final controller = ProvisioningController(
+        environmentProbe: readyProbe(),
+        discoverySource: CompositeDiscoverySource([ble, ctDisc]),
+        establishPairing: (_) async {},
+        connectChannel: (_, __) async => FakeCtDevice(),
+        linkEvents: (_) => const Stream<bool>.empty(),
+        selfCheckHold: Duration.zero,
+      );
+      addTearDown(ble.close);
+      addTearDown(controller.dispose);
+
+      await pumpApp(
+        tester,
+        controller,
+        isMacOs: true,
+        localNetworkSettingsOpener: () async {
+          openedLocalNetworkSettings++;
+          return true;
+        },
+      );
+      await settle(tester);
+
+      // Collapsed strip shows CT-Disc as Limited (not healthy green Available)
+      // alongside the macOS Local Network guidance and settings button.
+      expect(
+        find.text('${_zh.chanShortDisc} ${_zh.capLimited}'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('scan-ctdisc-warning')), findsOneWidget);
+      expect(find.text(_zh.scanCtDiscJoinBlocked('en0')), findsOneWidget);
+      expect(find.text(_zh.scanCtDiscMacLocalNetworkHint), findsOneWidget);
+
+      await tester.tap(find.text(_zh.scanChannelOpenLocalNetworkSettings));
+      await settle(tester);
+      expect(openedLocalNetworkSettings, 1);
+
+      // Expanding details shows the warning inside the CT-Disc card too.
+      await tester.tap(find.text(_zh.scanChannelsMore));
+      await settle(tester);
+      expect(
+        find.byKey(const ValueKey('scan-ctdisc-card-warning')),
+        findsOneWidget,
+      );
+
+      // Simulate macOS Local Network permission granted mid-scan.
+      allowJoin = true;
+      await ctDisc.reconcileNics();
+      await settle(tester);
+
+      // Warning disappears, strip returns to Available, joined NIC renders.
+      expect(find.byKey(const ValueKey('scan-ctdisc-warning')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('scan-ctdisc-card-warning')),
+        findsNothing,
+      );
+      expect(
+        find.text('${_zh.chanShortDisc} ${_zh.capAvailable}'),
+        findsOneWidget,
+      );
+      expect(find.text('en0 (192.168.1.20)'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      expect(controller.phase, SessionPhase.scanEmpty);
+    });
+
+    testWidgets(
+        'CT-Disc bind failure displays degraded warning instead of healthy green state',
+        (tester) async {
+      final ble = FakeSource(channel: DiscoveryChannel.ble);
+      final ctDisc = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [],
+        socketFactory: (_) async => throw const SocketException('bind denied'),
+        reconcileInterval: Duration.zero,
+      );
+      final controller = ProvisioningController(
+        environmentProbe: readyProbe(),
+        discoverySource: CompositeDiscoverySource([ble, ctDisc]),
+        establishPairing: (_) async {},
+        connectChannel: (_, __) async => FakeCtDevice(),
+        linkEvents: (_) => const Stream<bool>.empty(),
+        selfCheckHold: Duration.zero,
+      );
+      addTearDown(ble.close);
+      addTearDown(controller.dispose);
+
+      await pumpApp(tester, controller, isMacOs: false);
+      await settle(tester);
+
+      expect(
+        find.text('${_zh.chanShortDisc} ${_zh.capLimited}'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('scan-ctdisc-warning')), findsOneWidget);
+      expect(find.text(_zh.scanCtDiscBindFailed), findsOneWidget);
+      expect(find.text(_zh.scanCtDiscMacLocalNetworkHint), findsNothing);
+
       await tester.pump(const Duration(seconds: 21));
       expect(controller.phase, SessionPhase.scanEmpty);
     });

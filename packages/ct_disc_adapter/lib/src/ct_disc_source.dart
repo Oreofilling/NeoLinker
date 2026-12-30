@@ -76,6 +76,12 @@ int ipMulticastIfFor(String operatingSystem) =>
 /// listed this long after the last ct-announce on its ct-disc leg.
 const Duration kCtDiscChannelTimeout = Duration(seconds: 30);
 
+/// Periodic NIC & multicast-membership reconciliation interval while
+/// [CtDiscDiscoverySource] is active. Catches newly granted macOS Local
+/// Network Privacy permission, hot-plugged USB-Ethernet adapters, DHCP/APIPA
+/// address transitions, and async socket recovery.
+const Duration kCtDiscReconcileInterval = Duration(seconds: 3);
+
 /// Opens the throwaway socket one probe leaves through, bound to [nic]'s
 /// own address. A seam for tests; the default touches nothing beyond
 /// that one datagram.
@@ -83,14 +89,37 @@ typedef CtProbeSocketOpener = Future<RawDatagramSocket> Function(
   NicEndpoint nic,
 );
 
+/// Opens a throwaway default-route UDP socket used to send an outbound
+/// `ct-probe` when no per-NIC membership succeeded (e.g. macOS 15+ Local
+/// Network Privacy not yet granted).
+typedef CtDefaultRouteProbeSocketOpener = Future<RawDatagramSocket> Function();
+
+/// Joins [socket] to multicast [group] on [endpoint]. Injectable in tests to
+/// simulate per-NIC `IP_ADD_MEMBERSHIP` failures and recovery without
+/// touching host kernel multicast tables.
+typedef CtMulticastJoiner = void Function(
+  RawDatagramSocket socket,
+  InternetAddress group,
+  NicEndpoint endpoint,
+);
+
 Future<RawDatagramSocket> openCtProbeSocket(NicEndpoint nic) =>
     RawDatagramSocket.bind(nic.address, 0);
+
+Future<RawDatagramSocket> openDefaultRouteProbeSocket() =>
+    RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
 
 /// Sends one ct-probe per joined NIC, each through a socket of its own
 /// that is closed right after the send, with the multicast egress
 /// interface pinned first: without IP_MULTICAST_IF every probe would
 /// leave through the default route, and subnets behind the other NICs
 /// would never hear the solicitation.
+///
+/// When [joinedInterfaces] is empty or every per-NIC send fails (for
+/// example, before macOS 15+ Local Network Privacy is granted), still
+/// attempts a throwaway default-route UDP send to `239.255.255.250:19850`
+/// so macOS `nehelper`/`networkd` reliably presents the Local Network
+/// permission prompt (Apple TN3179).
 ///
 /// The listening socket must never carry a probe. On Windows a failed
 /// multicast send reports its error on the socket's next read, and a
@@ -100,10 +129,13 @@ Future<RawDatagramSocket> openCtProbeSocket(NicEndpoint nic) =>
 Future<void> sendCtProbe(
   List<NicEndpoint> joinedInterfaces, {
   CtProbeSocketOpener openSocket = openCtProbeSocket,
+  CtDefaultRouteProbeSocketOpener openDefaultRouteSocket =
+      openDefaultRouteProbeSocket,
 }) async {
   final group = InternetAddress(kCtDiscMulticastGroup);
   final payload = Uint8List.fromList(utf8.encode(kCtProbePayload));
   final sent = <String>{};
+  var delivered = 0;
   for (final nic in joinedInterfaces) {
     if (!sent.add(nic.interfaceName)) continue; // one probe per interface
     RawDatagramSocket? probe;
@@ -115,10 +147,22 @@ Future<void> sendCtProbe(
         Uint8List.fromList(nic.address.rawAddress.take(4).toList()),
       ));
       probe.send(payload, group, kCtDiscPort);
+      delivered++;
     } catch (_) {
       // One unsendable NIC must not abort the sweep across the rest.
     } finally {
       probe?.close();
+    }
+  }
+  if (delivered == 0) {
+    RawDatagramSocket? fallback;
+    try {
+      fallback = await openDefaultRouteSocket();
+      fallback.send(payload, group, kCtDiscPort);
+    } catch (_) {
+      // Probe failure must never crash scanning.
+    } finally {
+      fallback?.close();
     }
   }
 }
@@ -173,6 +217,7 @@ final class CtDiscDiscoverySource
   CtDiscDiscoverySource({
     Future<List<NicEndpoint>> Function({bool includeVirtual})? nicEnumerator,
     Future<RawDatagramSocket> Function(List<String> nicNames)? socketFactory,
+    CtMulticastJoiner? multicastJoiner,
     Future<void> Function(
       RawDatagramSocket socket,
       List<NicEndpoint> joinedNics,
@@ -182,13 +227,21 @@ final class CtDiscDiscoverySource
       List<NicEndpoint> targetNics,
     )? setNetworkSender,
     CtProbeSocketOpener? probeSocketOpener,
+    CtDefaultRouteProbeSocketOpener? defaultRouteProbeSocketOpener,
+    Duration reconcileInterval = kCtDiscReconcileInterval,
+    void Function()? onStateChanged,
     bool includeVirtualNics = false,
     DateTime Function()? now,
   })  : _nicEnumerator = nicEnumerator ?? enumerateNicEndpoints,
         _socketFactory = socketFactory,
+        _multicastJoiner = multicastJoiner,
         _probeSender = probeSender,
         _setNetworkSender = setNetworkSender,
         _probeSocketOpener = probeSocketOpener ?? openCtProbeSocket,
+        _defaultRouteProbeSocketOpener =
+            defaultRouteProbeSocketOpener ?? openDefaultRouteProbeSocket,
+        _reconcileInterval = reconcileInterval,
+        _onStateChanged = onStateChanged,
         _includeVirtual = includeVirtualNics,
         _now = now;
 
@@ -196,6 +249,7 @@ final class CtDiscDiscoverySource
       _nicEnumerator;
   final Future<RawDatagramSocket> Function(List<String> nicNames)?
       _socketFactory;
+  final CtMulticastJoiner? _multicastJoiner;
   final Future<void> Function(
     RawDatagramSocket socket,
     List<NicEndpoint> joinedNics,
@@ -208,12 +262,23 @@ final class CtDiscDiscoverySource
   /// Opens the throwaway sockets the default probe sender sends through.
   final CtProbeSocketOpener _probeSocketOpener;
 
+  /// Opens the default-route throwaway socket used when [joinedNics] is empty.
+  final CtDefaultRouteProbeSocketOpener _defaultRouteProbeSocketOpener;
+
+  final Duration _reconcileInterval;
+  final void Function()? _onStateChanged;
+  final List<void Function()> _stateListeners = <void Function()>[];
+
   /// An injected sender sees [socket] so tests can follow the sweep; the
   /// default path never sends through the listener (see [sendCtProbe]).
   Future<void> _probe(RawDatagramSocket socket, List<NicEndpoint> joined) =>
       _probeSender != null
           ? _probeSender(socket, joined)
-          : sendCtProbe(joined, openSocket: _probeSocketOpener);
+          : sendCtProbe(
+              joined,
+              openSocket: _probeSocketOpener,
+              openDefaultRouteSocket: _defaultRouteProbeSocketOpener,
+            );
 
   /// NIC pool flag: physical-only by default; the NIC picker widens it
   /// to VPN/virtual adapters. Mutable — [setIncludeVirtualNics] rebinds.
@@ -223,12 +288,25 @@ final class CtDiscDiscoverySource
   final _candidates = StreamController<DiscoveryCandidate>.broadcast();
   RawDatagramSocket? _socket;
   StreamSubscription<RawSocketEvent>? _socketSub;
+  Timer? _reconcileTimer;
+  bool _active = false;
   bool _starting = false;
+  bool _reconciling = false;
   bool _pendingRebind = false;
-  bool _stoppedDuringStart = false;
+  int _generation = 0;
 
   /// NICs currently joined (diagnostics + NIC picker state).
   List<NicEndpoint> joinedNics = const <NicEndpoint>[];
+
+  /// Per-interface `IP_ADD_MEMBERSHIP` join failures observed on the current
+  /// listener socket, keyed by interface name. Cleared as soon as a NIC joins
+  /// successfully, disappears, or the source stops.
+  final Map<String, Object> _joinErrors = <String, Object>{};
+  Map<String, Object> get joinErrors => Map.unmodifiable(_joinErrors);
+
+  /// Latest socket-level bind or async OS error, cleared on recovery or [stop].
+  Object? _lastSocketError;
+  Object? get lastSocketError => _lastSocketError;
 
   /// Full endpoint pool used for source attribution; unlike [joinedNics]
   /// it keeps every address, so a multi-address NIC still labels
@@ -240,6 +318,26 @@ final class CtDiscDiscoverySource
   /// while a physical path is live.
   final Map<String, DateTime> _physicalSightingByMac = <String, DateTime>{};
 
+  /// Registers a listener notified whenever [joinedNics], [joinErrors], or
+  /// [lastSocketError] changes.
+  void addStateListener(void Function() listener) {
+    if (!_stateListeners.contains(listener)) {
+      _stateListeners.add(listener);
+    }
+  }
+
+  /// Removes a previously registered state listener.
+  void removeStateListener(void Function() listener) {
+    _stateListeners.remove(listener);
+  }
+
+  void _notifyStateChanged() {
+    _onStateChanged?.call();
+    for (final listener in List<void Function()>.of(_stateListeners)) {
+      listener();
+    }
+  }
+
   @override
   DiscoveryChannel get channel => DiscoveryChannel.ctDisc;
 
@@ -249,99 +347,332 @@ final class CtDiscDiscoverySource
   @override
   Future<void> start() async {
     if (_socket != null || _starting) return;
+    _active = true;
     _starting = true;
-    _stoppedDuringStart = false;
+    final gen = _generation;
     var needsRebind = false;
     try {
-      final nics = await _nicEnumerator(includeVirtual: _includeVirtual);
-      if (_stoppedDuringStart) return;
-      final socket = await (_socketFactory?.call(
-            nics.map((nic) => nic.interfaceName).toList(),
-          ) ??
-          _bindMulticast(nics));
-      if (_stoppedDuringStart) {
-        socket.close();
+      await _bindAndAttach(gen);
+      if (!_active || gen != _generation) return;
+      _startReconcileTimer(gen);
+      needsRebind = _pendingRebind && _active && gen == _generation;
+      _pendingRebind = false;
+    } catch (error) {
+      if (gen == _generation) {
+        _active = false;
+        _reconcileTimer?.cancel();
+        _reconcileTimer = null;
+        _socket = null;
         joinedNics = const <NicEndpoint>[];
         _attributionNics = const <NicEndpoint>[];
-        return;
+        _joinErrors.clear();
+        _lastSocketError = error;
+        _pendingRebind = false;
+        _notifyStateChanged();
       }
-      _socket = socket;
-      _attributionNics = nics;
-      // Factory-injected sockets bypass _bindMulticast's bookkeeping;
-      // there the injected pool is the join seam, so report it as-is.
-      if (_socketFactory != null) joinedNics = nics;
-      _socketSub = socket.listen(
-        (event) {
-          if (event != RawSocketEvent.read) return;
-          final datagram = socket.receive();
-          if (datagram == null) return;
-          final observation = parseCtAnnounce(datagram.data);
-          if (observation == null) return;
-          final attribution = _attributeDatagram(datagram);
-          final seen = (_now ?? DateTime.now)();
-          if (attribution.nicClass == NicClass.physical) {
-            _physicalSightingByMac[observation.macSuffix] = seen;
-          } else if (attribution.nicClass == NicClass.virtualOrVpn) {
-            final lastPhysical = _physicalSightingByMac[observation.macSuffix];
-            if (lastPhysical != null &&
-                seen.difference(lastPhysical) <= kCtDiscChannelTimeout) {
-              // Keep the physical subnet host stable while a physical sighting
-              // is still live; virtual/VPN takes over if the physical leg ages out.
-              return;
-            }
-          }
-          _candidates.add(
-            ctDiscCandidateFromObservation(
-              observation,
-              interfaceName: attribution.interfaceName,
-              now: () => seen,
-            ),
-          );
-        },
-        // OS socket errors (e.g. Windows interface reset) must stay isolated
-        // instead of escaping as unhandled async errors.
-        onError: (Object _) {},
-      );
-      // Solicit once per fresh start (§3.3): devices answer with an
-      // immediate announce instead of waiting out their beacon interval.
-      // Isolated so a refusing socket never tears down the listener.
-      try {
-        await _probe(socket, joinedNics);
-      } catch (_) {
-        // Probe is an accelerator, never a precondition.
-      }
-      needsRebind = _pendingRebind && !_stoppedDuringStart;
-      _pendingRebind = false;
-    } catch (_) {
-      // Clear state and propagate bind failures so CompositeDiscoverySource
-      // surfaces the channel error and retries on the next scan.
-      _socket = null;
-      joinedNics = const <NicEndpoint>[];
-      _attributionNics = const <NicEndpoint>[];
-      _pendingRebind = false;
       rethrow;
     } finally {
       _starting = false;
     }
-    if (needsRebind && _socket != null) {
+    if (needsRebind && _active && gen == _generation) {
       await stop();
       await start();
     }
   }
 
-  @override
-  Future<void> stop() async {
-    if (_starting) {
-      _stoppedDuringStart = true;
-      _pendingRebind = false;
+  Future<void> _bindAndAttach(int gen) async {
+    final nics = await _nicEnumerator(includeVirtual: _includeVirtual);
+    if (!_active || gen != _generation) return;
+    final socket = await (_socketFactory?.call(
+          nics.map((nic) => nic.interfaceName).toList(),
+        ) ??
+        RawDatagramSocket.bind(
+          InternetAddress.anyIPv4,
+          kCtDiscPort,
+          reuseAddress: true,
+          reusePort: !Platform.isWindows,
+        ));
+    if (!_active || gen != _generation) {
+      _closeQuietly(socket);
+      return;
     }
-    await _socketSub?.cancel();
+    final group = InternetAddress(kCtDiscMulticastGroup);
+    final joined = <NicEndpoint>[];
+    final nextErrors = <String, Object>{};
+    final seenInterfaces = <String>{};
+    for (final endpoint in nics) {
+      if (!seenInterfaces.add(endpoint.interfaceName)) continue;
+      if (_shouldRunMulticastJoin) {
+        try {
+          _joinEndpoint(socket, group, endpoint);
+          joined.add(endpoint);
+        } catch (error) {
+          nextErrors[endpoint.interfaceName] = error;
+        }
+      } else {
+        // Factory-injected sockets without an explicit multicastJoiner keep
+        // the lightweight loopback seam used by unit tests.
+        joined.add(endpoint);
+      }
+    }
+    _socket = socket;
+    joinedNics = joined;
+    _attributionNics = nics;
+    _joinErrors
+      ..clear()
+      ..addAll(nextErrors);
+    _lastSocketError = null;
+    _socketSub = socket.listen(
+      (event) {
+        if (event == RawSocketEvent.closed) {
+          _handleSocketTerminated(socket);
+          return;
+        }
+        if (event != RawSocketEvent.read) return;
+        try {
+          while (_socket == socket) {
+            final datagram = socket.receive();
+            if (datagram == null) break;
+            _handleDatagram(datagram);
+          }
+        } catch (error) {
+          _handleSocketTerminated(socket, error: error);
+        }
+      },
+      // OS socket errors (e.g. Windows interface reset, macOS network change)
+      // close the underlying dart:io socket. Reset local state immediately so
+      // the next reconciliation tick or start() can re-bind cleanly.
+      onError: (Object error, StackTrace _) =>
+          _handleSocketTerminated(socket, error: error),
+      onDone: () => _handleSocketTerminated(socket),
+      cancelOnError: false,
+    );
+    _notifyStateChanged();
+    // Solicit once per fresh start (§3.3) and even when joinedNics is empty so
+    // macOS 15+ Local Network Privacy reliably presents its permission prompt.
+    // Isolated so a refusing socket never tears down the listener.
+    try {
+      await _probe(socket, joinedNics);
+    } catch (_) {
+      // Probe is an accelerator / prompt trigger, never a precondition.
+    }
+  }
+
+  void _handleDatagram(Datagram datagram) {
+    final observation = parseCtAnnounce(datagram.data);
+    if (observation == null) return;
+    final attribution = _attributeDatagram(datagram);
+    final seen = (_now ?? DateTime.now)();
+    if (attribution.nicClass == NicClass.physical) {
+      _physicalSightingByMac[observation.macSuffix] = seen;
+    } else if (attribution.nicClass == NicClass.virtualOrVpn) {
+      final lastPhysical = _physicalSightingByMac[observation.macSuffix];
+      if (lastPhysical != null &&
+          seen.difference(lastPhysical) <= kCtDiscChannelTimeout) {
+        // Keep the physical subnet host stable while a physical sighting
+        // is still live; virtual/VPN takes over if the physical leg ages out.
+        return;
+      }
+    }
+    _candidates.add(
+      ctDiscCandidateFromObservation(
+        observation,
+        interfaceName: attribution.interfaceName,
+        now: () => seen,
+      ),
+    );
+  }
+
+  void _handleSocketTerminated(
+    RawDatagramSocket socket, {
+    Object? error,
+  }) {
+    if (_socket != socket) return;
+    final sub = _socketSub;
     _socketSub = null;
-    _socket?.close();
     _socket = null;
     joinedNics = const <NicEndpoint>[];
     _attributionNics = const <NicEndpoint>[];
+    _lastSocketError =
+        error ?? const SocketException('CT-Disc listener socket closed');
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
+    _closeQuietly(socket);
+    _notifyStateChanged();
+  }
+
+  void _startReconcileTimer(int gen) {
+    _reconcileTimer?.cancel();
+    _reconcileTimer = null;
+    if (_reconcileInterval <= Duration.zero) return;
+    _reconcileTimer = Timer.periodic(
+      _reconcileInterval,
+      (_) => unawaited(_reconcileTick(gen)),
+    );
+  }
+
+  /// Runs one NIC & multicast-membership reconciliation pass while active.
+  /// Guarded against overlapping async runs and safe to call directly in tests.
+  Future<void> reconcileNics() => _reconcileTick(_generation);
+
+  Future<void> _reconcileTick(int gen) async {
+    if (!_active || gen != _generation || _starting || _reconciling) return;
+    _reconciling = true;
+    try {
+      final socket = _socket;
+      if (socket == null) {
+        // Listener socket died while active — attempt a clean re-bind.
+        try {
+          await _bindAndAttach(gen);
+        } catch (error) {
+          if (_active && gen == _generation) {
+            final changed = _lastSocketError.toString() != error.toString();
+            _lastSocketError = error;
+            if (changed) _notifyStateChanged();
+          }
+        }
+        return;
+      }
+
+      final nics = await _nicEnumerator(includeVirtual: _includeVirtual);
+      if (!_active || gen != _generation || _socket != socket) return;
+
+      final primaryByIface = <String, NicEndpoint>{};
+      final addressesByIface = <String, Set<String>>{};
+      for (final endpoint in nics) {
+        primaryByIface.putIfAbsent(endpoint.interfaceName, () => endpoint);
+        addressesByIface
+            .putIfAbsent(endpoint.interfaceName, () => <String>{})
+            .add(endpoint.address.address);
+      }
+
+      final prevJoinedSig = _joinedSignature(joinedNics);
+      final prevErrorSig = _errorSignature(_joinErrors);
+
+      final joinedByIface = <String, NicEndpoint>{
+        for (final ep in joinedNics)
+          if (primaryByIface.containsKey(ep.interfaceName))
+            ep.interfaceName: ep,
+      };
+      _joinErrors.removeWhere((iface, _) => !primaryByIface.containsKey(iface));
+
+      final group = InternetAddress(kCtDiscMulticastGroup);
+      final newlyJoined = <NicEndpoint>[];
+
+      for (final MapEntry(key: iface, value: endpoint)
+          in primaryByIface.entries) {
+        final existing = joinedByIface[iface];
+        if (existing != null &&
+            existing.address.address == endpoint.address.address) {
+          continue;
+        }
+        if (_shouldRunMulticastJoin) {
+          try {
+            _joinEndpoint(socket, group, endpoint);
+            joinedByIface[iface] = endpoint;
+            _joinErrors.remove(iface);
+            newlyJoined.add(endpoint);
+          } catch (error) {
+            final existingStillPresent = existing != null &&
+                (addressesByIface[iface]?.contains(existing.address.address) ??
+                    false);
+            if (!existingStillPresent) {
+              joinedByIface.remove(iface);
+              _joinErrors[iface] = error;
+            }
+          }
+        } else {
+          joinedByIface[iface] = endpoint;
+          _joinErrors.remove(iface);
+          newlyJoined.add(endpoint);
+        }
+      }
+
+      final nextJoined = <NicEndpoint>[
+        for (final iface in primaryByIface.keys)
+          if (joinedByIface[iface] case final ep?) ep,
+      ];
+      joinedNics = nextJoined;
+      _attributionNics = nics;
+
+      final changed = _joinedSignature(nextJoined) != prevJoinedSig ||
+          _errorSignature(_joinErrors) != prevErrorSig;
+      if (changed) {
+        _notifyStateChanged();
+      }
+      if (newlyJoined.isNotEmpty &&
+          _active &&
+          gen == _generation &&
+          _socket == socket) {
+        try {
+          await _probe(socket, newlyJoined);
+        } catch (_) {
+          // Probe failure must not interrupt reconciliation.
+        }
+      }
+    } catch (_) {
+      // Enumeration glitches must not crash the periodic timer.
+    } finally {
+      _reconciling = false;
+    }
+  }
+
+  static String _joinedSignature(List<NicEndpoint> endpoints) =>
+      endpoints.map((ep) => '${ep.interfaceName}:${ep.address.address}').join('|');
+
+  static String _errorSignature(Map<String, Object> errors) {
+    final keys = errors.keys.toList()..sort();
+    return keys.map((k) => '$k:${errors[k]}').join('|');
+  }
+
+  bool get _shouldRunMulticastJoin =>
+      _multicastJoiner != null || _socketFactory == null;
+
+  void _joinEndpoint(
+    RawDatagramSocket socket,
+    InternetAddress group,
+    NicEndpoint endpoint,
+  ) {
+    final custom = _multicastJoiner;
+    if (custom != null) {
+      custom(socket, group, endpoint);
+      return;
+    }
+    _joinGroup(socket, group, endpoint.address);
+  }
+
+  static void _closeQuietly(RawDatagramSocket? socket) {
+    if (socket == null) return;
+    try {
+      socket.close();
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> stop() async {
+    _active = false;
+    _generation++;
+    _pendingRebind = false;
+    _reconcileTimer?.cancel();
+    _reconcileTimer = null;
+    final sub = _socketSub;
+    _socketSub = null;
+    final socket = _socket;
+    _socket = null;
+    final hadState = joinedNics.isNotEmpty ||
+        _joinErrors.isNotEmpty ||
+        _lastSocketError != null;
+    joinedNics = const <NicEndpoint>[];
+    _attributionNics = const <NicEndpoint>[];
+    _joinErrors.clear();
+    _lastSocketError = null;
     _physicalSightingByMac.clear();
+    await sub?.cancel();
+    _closeQuietly(socket);
+    if (hadState) {
+      _notifyStateChanged();
+    }
   }
 
   @override
@@ -391,41 +722,9 @@ final class CtDiscDiscoverySource
       _pendingRebind = true;
       return;
     }
-    if (_socket == null) return;
+    if (!_active) return;
     await stop();
     await start();
-  }
-
-  /// Binds once and joins the group through every selected NIC.
-  ///
-  /// One membership per interface: a NIC holding several unicast
-  /// addresses (secondary IPs) still gets a single join — a second
-  /// membership for the same group and interface is redundant and
-  /// Windows rejects it. [joinedNics] ends up holding only the NICs
-  /// whose membership really took, so diagnostics never claim a join
-  /// that setsockopt rejected.
-  Future<RawDatagramSocket> _bindMulticast(List<NicEndpoint> nics) async {
-    final socket = await RawDatagramSocket.bind(
-      InternetAddress.anyIPv4,
-      kCtDiscPort,
-      reuseAddress: true,
-      reusePort: !Platform.isWindows,
-    );
-    final group = InternetAddress(kCtDiscMulticastGroup);
-    final joined = <NicEndpoint>[];
-    final joinedInterfaces = <String>{};
-    for (final endpoint in nics) {
-      if (!joinedInterfaces.add(endpoint.interfaceName)) continue;
-      try {
-        _joinGroup(socket, group, endpoint.address);
-        joined.add(endpoint);
-      } catch (_) {
-        // One unjoinable NIC (some VPN adapters refuse) must not take
-        // down the whole channel; the rest keep listening.
-      }
-    }
-    joinedNics = joined;
-    return socket;
   }
 
   // Dart removed RawDatagramSocket.joinMulticastGroup; membership goes

@@ -89,25 +89,73 @@ Future<List<NicEndpoint>> enumerateNicEndpoints({
     type: InternetAddressType.IPv4,
     includeLoopback: false,
   );
-  return [
-    for (final nic in interfaces)
-      for (final address in nic.addresses)
-        if (_usable(address))
-          NicEndpoint(
-            interfaceName: nic.name,
-            address: address,
-            nicClass: classifyNic(nic.name),
-          ),
-  ]
-      .where(
-        (endpoint) => includeVirtual || endpoint.nicClass == NicClass.physical,
-      )
-      .toList();
+  return nicEndpointsFromInterfaces(
+    interfaces.map((nic) => (name: nic.name, addresses: nic.addresses)),
+    includeVirtual: includeVirtual,
+  );
 }
 
-bool _usable(InternetAddress address) {
-  // Skip link-local (169.254.x.x) and wildcard entries: they cannot carry
-  // useful subnet information for the picker.
+/// Filters and orders raw `(name, addresses)` interface snapshots into
+/// joinable [NicEndpoint]s.
+///
+/// Physical Ethernet adapters with a self-assigned link-local IPv4 address
+/// (`169.254.x.x`, e.g. direct USB-C / Thunderbolt Ethernet without DHCP) are
+/// included so cross-subnet L2 multicast discovery and `ct-set-network` work.
+/// When a single interface carries both a non-link-local IPv4 address and a
+/// `169.254.x.x` address, the non-link-local address is ordered ahead of the
+/// link-local one so single-join-per-interface callers prefer the primary
+/// subnet address while seamlessly falling back to `169.254.x.x` when it is
+/// the interface's only IPv4 address.
+List<NicEndpoint> nicEndpointsFromInterfaces(
+  Iterable<({String name, List<InternetAddress> addresses})> interfaces, {
+  bool includeVirtual = false,
+}) {
+  final endpoints = <NicEndpoint>[];
+  for (final nic in interfaces) {
+    final nicClass = classifyNic(nic.name);
+    if (!includeVirtual && nicClass != NicClass.physical) continue;
+    final primary = <InternetAddress>[];
+    final linkLocal = <InternetAddress>[];
+    for (final address in nic.addresses) {
+      if (!isUsableNicAddress(address)) continue;
+      if (isLinkLocalIpv4(address)) {
+        linkLocal.add(address);
+      } else {
+        primary.add(address);
+      }
+    }
+    for (final address in [...primary, ...linkLocal]) {
+      endpoints.add(
+        NicEndpoint(
+          interfaceName: nic.name,
+          address: address,
+          nicClass: nicClass,
+        ),
+      );
+    }
+  }
+  return endpoints;
+}
+
+/// Returns true when [address] is an IPv4 link-local / APIPA address
+/// (`169.254.0.0/16`).
+bool isLinkLocalIpv4(InternetAddress address) {
+  if (address.type != InternetAddressType.IPv4) return false;
   final raw = address.rawAddress;
-  return !(raw[0] == 169 && raw[1] == 254);
+  return raw.length == 4 && raw[0] == 169 && raw[1] == 254;
+}
+
+/// Returns true when [address] is a usable unicast IPv4 host address for
+/// CT-Disc multicast join and egress, including `169.254.x.x` link-local
+/// addresses on direct Ethernet links without DHCP.
+///
+/// Rejects non-IPv4, unspecified (`0.0.0.0/8`), loopback (`127.0.0.0/8`),
+/// multicast (`224.0.0.0/4`), and reserved/broadcast (`240.0.0.0/4`,
+/// including `255.255.255.255`).
+bool isUsableNicAddress(InternetAddress address) {
+  if (address.type != InternetAddressType.IPv4) return false;
+  final raw = address.rawAddress;
+  if (raw.length != 4) return false;
+  final first = raw[0];
+  return first != 0 && first != 127 && first < 224;
 }
