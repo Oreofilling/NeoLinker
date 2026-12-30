@@ -177,6 +177,36 @@ void main() {
       expect(report.canProceed, isFalse);
     });
 
+    test(
+        'direct Ethernet 169.254.x.x physical NIC keeps CT-Disc available even with Wi-Fi and BLE off',
+        () async {
+      final probe = DesktopEnvironmentProbe(
+        probeBle: () async => const CtEnvironmentReport(
+          readiness: CtBleReadiness.poweredOff,
+          detail: 'radio off',
+        ),
+        enumerateAdapters: () async =>
+            '[{"Name":"Wi-Fi","Status":"Disabled","PhysicalMediaType":"Native 802.11"}]',
+        nicEnumerator: ({bool includeVirtual = false}) async =>
+            nicEndpointsFromInterfaces(
+              [
+                (
+                  name: 'en7',
+                  addresses: [InternetAddress('169.254.42.10')],
+                ),
+              ],
+              includeVirtual: includeVirtual,
+            ),
+      );
+
+      final report = await probe.probe();
+
+      expect(report.canProceed, isTrue);
+      final ctDisc = report.channel(DiscoveryChannel.ctDisc)!;
+      expect(ctDisc.capability, ChannelCapability.available);
+      expect(ctDisc.reason, 'ready');
+    });
+
     // Round-3 A2: a wedged probe leg must resolve via the cap, not hang the
     // caller (the controller's in-flight flag would brick the re-check
     // button).

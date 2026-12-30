@@ -2202,5 +2202,108 @@ void main() {
       expect(sent, [req]);
       expect(source.probeCount, probesBefore + 1);
     });
+
+    test(
+        'notifies listeners after async start() completes and updates live when CT-Disc recovers from join failure',
+        () async {
+      final startGate = Completer<void>();
+      var allowJoin = false;
+      final loopbackSocket = await RawDatagramSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final ctDisc = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async {
+          if (!startGate.isCompleted) await startGate.future;
+          return [
+            NicEndpoint(
+              interfaceName: 'en7',
+              address: InternetAddress('169.254.10.20'),
+              nicClass: NicClass.physical,
+            ),
+          ];
+        },
+        socketFactory: (_) async => loopbackSocket,
+        multicastJoiner: (_, __, ___) {
+          if (!allowJoin) {
+            throw const SocketException(
+              'No route to host',
+              osError: OSError('No route to host', 65),
+            );
+          }
+        },
+        probeSender: (_, __) async {},
+        reconcileInterval: Duration.zero,
+      );
+      final ble = FakeSource(channel: DiscoveryChannel.ble);
+      final controller = ProvisioningController(
+        environmentProbe: readyProbe(),
+        discoverySource: CompositeDiscoverySource([ble, ctDisc]),
+        establishPairing: (_) async {},
+        connectChannel: (_, __) async => FakeCtDevice(),
+        selfCheckHold: Duration.zero,
+      );
+      addTearDown(controller.dispose);
+      addTearDown(ble.close);
+
+      var notificationsAfterScan = 0;
+      controller.addListener(() {
+        if (controller.phase == SessionPhase.scanning) {
+          notificationsAfterScan++;
+        }
+      });
+
+      await controller.runSelfCheck();
+      await until(() => controller.phase == SessionPhase.scanning);
+      expect(controller.ctDiscJoinBlocked, isFalse);
+
+      final beforeStartDone = notificationsAfterScan;
+      startGate.complete();
+      await until(
+        () =>
+            controller.ctDiscJoinBlocked &&
+            notificationsAfterScan > beforeStartDone,
+        'controller should notify once async start() finishes with joinErrors',
+      );
+      expect(controller.ctDiscJoinErrors.keys, ['en7']);
+      expect(controller.ctDiscNicLabels, isEmpty);
+      expect(controller.ctDiscHasError, isTrue);
+
+      // Permission granted mid-scan -> reconciliation joins en7 and notifies UI.
+      final beforeRecovery = notificationsAfterScan;
+      allowJoin = true;
+      await ctDisc.reconcileNics();
+
+      expect(controller.ctDiscJoinBlocked, isFalse);
+      expect(controller.ctDiscJoinErrors, isEmpty);
+      expect(controller.ctDiscHasError, isFalse);
+      expect(controller.ctDiscNicLabels, ['en7 (169.254.10.20)']);
+      expect(notificationsAfterScan, greaterThan(beforeRecovery));
+    });
+
+    test('surfaces CT-Disc bind failure from CompositeDiscoverySource.startErrors',
+        () async {
+      final ble = FakeSource(channel: DiscoveryChannel.ble);
+      final ctDisc = CtDiscDiscoverySource(
+        nicEnumerator: ({bool includeVirtual = false}) async => [],
+        socketFactory: (_) async => throw const SocketException('port busy'),
+        reconcileInterval: Duration.zero,
+      );
+      final controller = ProvisioningController(
+        environmentProbe: readyProbe(),
+        discoverySource: CompositeDiscoverySource([ble, ctDisc]),
+        establishPairing: (_) async {},
+        connectChannel: (_, __) async => FakeCtDevice(),
+        selfCheckHold: Duration.zero,
+      );
+      addTearDown(controller.dispose);
+      addTearDown(ble.close);
+
+      await controller.runSelfCheck();
+      await until(() => controller.ctDiscStartError != null);
+
+      expect(controller.ctDiscStartError, isA<SocketException>());
+      expect(controller.ctDiscHasError, isTrue);
+    });
   });
 }

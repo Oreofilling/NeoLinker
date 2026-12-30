@@ -95,6 +95,7 @@ class ProvisioningController extends ChangeNotifier {
       lastProblem = problem;
       _notify();
     });
+    _ctDiscSource?.addStateListener(_notify);
   }
 
   void _notify() {
@@ -294,6 +295,32 @@ class ProvisioningController extends ChangeNotifier {
     for (final nic in _ctDiscSource?.joinedNics ?? const <NicEndpoint>[])
       nic.label,
   ];
+
+  /// Latest CT-Disc bind/start or async listener socket error; null when the
+  /// listener is healthy or no CT-Disc channel is wired.
+  Object? get ctDiscStartError {
+    final source = _source;
+    if (source is CompositeDiscoverySource) {
+      final startErr = source.startErrors[DiscoveryChannel.ctDisc];
+      if (startErr != null) return startErr;
+    }
+    return _ctDiscSource?.lastSocketError;
+  }
+
+  /// Per-NIC multicast `IP_ADD_MEMBERSHIP` join failures currently reported by
+  /// CT-Disc, keyed by interface name.
+  Map<String, Object> get ctDiscJoinErrors =>
+      _ctDiscSource?.joinErrors ?? const <String, Object>{};
+
+  /// True when every candidate NIC failed multicast membership (e.g. macOS 15+
+  /// Local Network Privacy blocked `IP_ADD_MEMBERSHIP`).
+  bool get ctDiscJoinBlocked =>
+      ctDiscNicLabels.isEmpty && ctDiscJoinErrors.isNotEmpty;
+
+  /// True when CT-Disc failed to bind/start or any candidate NIC failed
+  /// multicast membership.
+  bool get ctDiscHasError =>
+      ctDiscStartError != null || ctDiscJoinErrors.isNotEmpty;
 
   /// Whether the CT-Disc NIC pool includes VPN/virtual adapters; null
   /// when no ct-disc channel is wired.
@@ -1530,6 +1557,9 @@ class ProvisioningController extends ChangeNotifier {
           debugPrint('scan source ${key.name} failed to start: $value');
         }
       }
+      // Surface joined NICs, startErrors, and CT-Disc joinErrors immediately
+      // once async source startup completes.
+      _notify();
       // Each scan window re-solicits probe-capable channels: CT-Disc
       // devices answer ct-probe with an immediate announce (v1.2.0 §3.3)
       // instead of waiting out their 5 s beacon. The very first scan
@@ -1635,6 +1665,7 @@ class ProvisioningController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _ctDiscSource?.removeStateListener(_notify);
     unawaited(_stopSources());
     _sweepTimer?.cancel();
     _sweepTimer = null;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:ap_discovery_adapter/ap_discovery_adapter.dart';
 import 'package:discovery_domain/discovery_domain.dart';
@@ -12,6 +13,7 @@ import '../../provisioning/provisioning_controller.dart';
 import '../../services/device_web_opener.dart';
 import '../../services/environment_probe.dart';
 import '../../services/host_probe.dart';
+import '../../services/local_network_settings_opener.dart';
 import '../../services/location_settings_opener.dart';
 import '../../services/wifi_settings_opener.dart';
 import '../widgets/ct_network_dialog.dart';
@@ -47,6 +49,8 @@ class ScanPage extends StatefulWidget {
     this.onOpenGuide,
     this.wifiSettingsOpener,
     this.locationSettingsOpener,
+    this.localNetworkSettingsOpener,
+    this.isMacOs,
     this.hostProbe,
     this.consoleBrowserOpener,
   });
@@ -62,6 +66,13 @@ class ScanPage extends StatefulWidget {
   /// action (the macOS remedy of a location-limited AP channel); null
   /// uses the real [openLocationSettings] service.
   final LocationSettingsOpener? locationSettingsOpener;
+
+  /// Test injection for opening macOS Local Network privacy settings; null
+  /// uses the real [openLocalNetworkSettings] service.
+  final LocalNetworkSettingsOpener? localNetworkSettingsOpener;
+
+  /// Test override for macOS-specific guidance; null uses [Platform.isMacOS].
+  final bool? isMacOs;
 
   /// Test injection for the LAN console reachability probe; null uses
   /// the real [probeHostPort].
@@ -115,6 +126,36 @@ class _ScanPageState extends State<ScanPage> {
     } catch (error) {
       debugPrint('open Location Services settings failed: $error');
     }
+  }
+
+  /// Non-fatal launch for the macOS Local Network privacy pane when CT-Disc
+  /// multicast membership is blocked by macOS Local Network Privacy.
+  Future<void> _openLocalNetworkSettings() async {
+    final opener =
+        widget.localNetworkSettingsOpener ?? openLocalNetworkSettings;
+    try {
+      await opener();
+    } catch (error) {
+      debugPrint('open Local Network settings failed: $error');
+    }
+  }
+
+  bool get _isMacOs => widget.isMacOs ?? Platform.isMacOS;
+
+  bool get _showCtDiscWarning =>
+      controller.ctDiscStartError != null ||
+      controller.ctDiscJoinBlocked ||
+      (_isMacOs && controller.ctDiscJoinErrors.isNotEmpty);
+
+  String _ctDiscWarningMessage(AppLocalizations l) {
+    if (controller.ctDiscStartError != null) {
+      return l.scanCtDiscBindFailed;
+    }
+    final failedNics = controller.ctDiscJoinErrors.keys.join(', ');
+    if (controller.ctDiscJoinBlocked) {
+      return l.scanCtDiscJoinBlocked(failedNics);
+    }
+    return l.scanCtDiscPartialJoinFailed(failedNics);
   }
 
   /// The ghost "open the system page that fixes this" action of the AP
@@ -611,11 +652,71 @@ class _ScanPageState extends State<ScanPage> {
             ],
           ),
         ),
+        if (_showCtDiscWarning && !_channelsExpanded) ...[
+          const SizedBox(height: 8),
+          _ctDiscWarningBanner(c, l),
+        ],
         if (_channelsExpanded) ...[
           const SizedBox(height: 10),
           _channelCards(c, l, candidates),
         ],
       ],
+    );
+  }
+
+  /// Compact warning notice shown beneath the collapsed channel strip whenever
+  /// CT-Disc fails to bind or multicast join is blocked, so users do not see
+  /// a misleading healthy state while LAN devices are invisible.
+  Widget _ctDiscWarningBanner(NLColors c, AppLocalizations l) {
+    return Container(
+      key: const ValueKey('scan-ctdisc-warning'),
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: c.warning.withValues(alpha: 0.08),
+        border: Border.all(color: c.warning.withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(NLRadii.radiusLg),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.warning_amber_rounded,
+              size: 16,
+              color: c.warning,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _ctDiscWarningMessage(l),
+                  style: NLType.aux.copyWith(
+                    color: c.foreground,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (_isMacOs) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    l.scanCtDiscMacLocalNetworkHint,
+                    style: NLType.aux.copyWith(color: c.mutedForeground),
+                  ),
+                  const SizedBox(height: 6),
+                  _remedyButton(
+                    l.scanChannelOpenLocalNetworkSettings,
+                    _openLocalNetworkSettings,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -626,7 +727,13 @@ class _ScanPageState extends State<ScanPage> {
     AppLocalizations l,
     ChannelReadiness entry,
   ) {
-    final color = switch (entry.capability) {
+    final ctDiscDegraded =
+        entry.channel == DiscoveryChannel.ctDisc && _showCtDiscWarning;
+    final effectiveCapability =
+        ctDiscDegraded && entry.capability == ChannelCapability.available
+        ? ChannelCapability.limited
+        : entry.capability;
+    final color = switch (effectiveCapability) {
       ChannelCapability.available => c.success,
       ChannelCapability.limited => c.warning,
       ChannelCapability.unavailable => c.error,
@@ -641,7 +748,7 @@ class _ScanPageState extends State<ScanPage> {
         ),
         const SizedBox(width: 6),
         Text(
-          '${_shortChannel(l, entry.channel)} ${l.capabilityLabel(entry.capability)}',
+          '${_shortChannel(l, entry.channel)} ${l.capabilityLabel(effectiveCapability)}',
           style: NLType.aux.copyWith(color: c.mutedForeground),
         ),
       ],
@@ -684,7 +791,13 @@ class _ScanPageState extends State<ScanPage> {
     final count = candidates
         .where((candidate) => candidate.channels.contains(entry.channel))
         .length;
-    final variant = switch (entry.capability) {
+    final ctDiscDegraded =
+        entry.channel == DiscoveryChannel.ctDisc && _showCtDiscWarning;
+    final effectiveCapability =
+        ctDiscDegraded && entry.capability == ChannelCapability.available
+        ? ChannelCapability.limited
+        : entry.capability;
+    final variant = switch (effectiveCapability) {
       ChannelCapability.available => NLBadgeVariant.success,
       ChannelCapability.limited => NLBadgeVariant.warning,
       ChannelCapability.unavailable => NLBadgeVariant.error,
@@ -725,11 +838,11 @@ class _ScanPageState extends State<ScanPage> {
             ),
             const SizedBox(height: 8),
             NLBadge(
-              label: entry.capability == ChannelCapability.available
+              label: effectiveCapability == ChannelCapability.available
                   ? l.chActive
-                  : l.capabilityLabel(entry.capability),
+                  : l.capabilityLabel(effectiveCapability),
               variant: variant,
-              dot: entry.capability == ChannelCapability.available,
+              dot: effectiveCapability == ChannelCapability.available,
             ),
             const SizedBox(height: 8),
             Text(remark, style: NLType.aux.copyWith(color: c.mutedForeground)),
@@ -750,6 +863,29 @@ class _ScanPageState extends State<ScanPage> {
               const SizedBox(height: 8),
               _remedyButton(
                   l.scanChannelOpenLocationSettings, _openLocationSettings),
+            ],
+            if (ctDiscDegraded) ...[
+              const SizedBox(height: 8),
+              Text(
+                _ctDiscWarningMessage(l),
+                key: const ValueKey('scan-ctdisc-card-warning'),
+                style: NLType.aux.copyWith(
+                  color: c.warning,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (_isMacOs) ...[
+                const SizedBox(height: 4),
+                Text(
+                  l.scanCtDiscMacLocalNetworkHint,
+                  style: NLType.aux.copyWith(color: c.mutedForeground),
+                ),
+                const SizedBox(height: 6),
+                _remedyButton(
+                  l.scanChannelOpenLocalNetworkSettings,
+                  _openLocalNetworkSettings,
+                ),
+              ],
             ],
             // §13.1 NIC picker moved to the settings page (2026-11-17):
             // the card keeps only the read-only mirror below.
